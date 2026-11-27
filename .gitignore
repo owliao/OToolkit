@@ -1,0 +1,23 @@
+# Rust / Cargo / OpenIDEA plugin build outputs
+/target/
+/dist/
+*.oiplugin
+
+# Signing keys (NEVER commit publisher private keys)
+publisher.key
+*.key
+
+# IDE & local workspace state
+.openidea/
+.idea/
+.vscode/
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Screenshots / local test captures
+.android-screenshots/

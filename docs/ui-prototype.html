@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Android OToolkit — UI Visual Baseline Prototype</title>
+  <style>
+    /* OpenIDEA tokens.css aligned palette (Dark = JetBrains Islands Dark, Light = Islands Light) */
+    :root,
+    [data-theme="dark"] {
+      --bg-app: #14171c;
+      --bg-sidebar: #181b21;
+      --bg-card: #1e222a;
+      --bg-field: #252a34;
+      --bg-hover: #2a303c;
+      --fg-primary: #e6eaf2;
+      --fg-muted: #8b94a5;
+      --fg-placeholder: #626b7c;
+      --border: #2c323f;
+      --border-subtle: #252a35;
+      --accent: #4c8dff;
+      --accent-fg: #ffffff;
+      --link: #68a4ff;
+      --success: #3fb97a;
+      --warning: #e0a458;
+      --error: #ef6b73;
+      --radius-island: 10px;
+      --radius-md: 7px;
+      --radius-sm: 5px;
+      --shadow-modal: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+
+    [data-theme="light"] {
+      --bg-app: #eef1f6;
+      --bg-sidebar: #e6eaf1;
+      --bg-card: #ffffff;
+      --bg-field: #f5f7fa;
+      --bg-hover: #ebeff6;
+      --fg-primary: #1a1f29;
+      --fg-muted: #5d677a;
+      --fg-placeholder: #8d96a8;
+      --border: #d7dde8;
+      --border-subtle: #e5eaf2;
+      --accent: #2563eb;
+      --accent-fg: #ffffff;
+      --link: #1d64d8;
+      --success: #15803d;
+      --warning: #b45309;
+      --error: #dc2626;
+      --radius-island: 10px;
+      --radius-md: 7px;
+      --radius-sm: 5px;
+      --shadow-modal: 0 18px 45px rgba(15, 23, 42, 0.16);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg-app);
+      color: var(--fg-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+      line-height: 1.45;
+      padding: 18px;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .muted { color: var(--fg-muted); }
+
+    .container { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+
+    /* Top Page Header */
+    .page-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 0 2px; }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .title-row h1 { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+    .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
+    .dot-ok { background: var(--success); }
+    .dot-warn { background: var(--warning); }
+    .dot-idle { background: var(--fg-muted); opacity: 0.45; }
+    .tag-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--fg-muted);
+    }
+    .subtitle { color: var(--fg-muted); margin-top: 4px; }
+    .header-actions { display: flex; align-items: center; gap: 8px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: var(--radius-md);
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--fg-primary);
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    }
+    .btn:hover { background: var(--bg-hover); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+    .btn-primary:hover { opacity: 0.92; background: var(--accent); }
+
+    .icon-btn {
+      width: 26px;
+      height: 26px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .icon-btn:hover { background: var(--bg-hover); color: var(--fg-primary); }
+    .icon-btn.active { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+
+    /* OpenIDEA Islands Shell */
+    .workspace {
+      background: var(--bg-sidebar);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .island {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-island);
+      overflow: hidden;
+    }
+
+    /* Top Run Bar */
+    .run-bar {
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .breadcrumb { display: flex; align-items: center; gap: 8px; }
+    .run-controls { display: flex; align-items: center; gap: 6px; }
+    .run-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg-field);
+      border: 1px solid var(--border);
+    }
+
+    /* Main Split */
+    .main-grid { display: grid; grid-template-columns: 7fr 5fr; gap: 10px; }
+    @media (max-width: 900px) { .main-grid { grid-template-columns: 1fr; } }
+
+    .panel-header {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .panel-footer {
+      padding: 6px 12px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--fg-muted);
+    }
+
+    /* Editor */
+    .editor-pane { display: flex; flex-direction: column; }
+    .tab-chip {
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-field);
+      border: 1px solid var(--border);
+      font-weight: 500;
+    }
+    .code-body {
+      flex: 1;
+      padding: 12px;
+      background: color-mix(in srgb, var(--bg-field) 42%, var(--bg-card));
+      overflow-x: auto;
+      line-height: 22px;
+    }
+    .code-line { display: flex; gap: 12px; padding: 0 4px; border-radius: 4px; transition: background 200ms ease; }
+    .line-no { width: 22px; text-align: right; color: var(--fg-muted); user-select: none; flex-shrink: 0; }
+
+    /* Sidebar Tool Window */
+    .sidebar-body { padding: 10px; display: flex; flex-direction: column; gap: 12px; max-height: 380px; overflow-y: auto; }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
+      margin-bottom: 6px;
+    }
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--fg-muted);
+    }
+    .divider { border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+
+    .device-list { display: flex; flex-direction: column; gap: 4px; }
+    .device-item {
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .device-item:hover { background: var(--bg-field); border-color: var(--border); }
+    .device-item.active { background: var(--bg-field); border-color: var(--accent); }
+    .device-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .device-info { min-width: 0; }
+    .device-name { font-weight: 500; }
+    .device-meta { color: var(--fg-muted); font-size: 11px; }
+    .device-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+    .badge {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--fg-muted);
+    }
+
+    /* 4-Tile Action Grid */
+    .action-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+    .action-tile {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 8px 4px;
+      border-radius: 8px;
+      background: var(--bg-field);
+      border: 1px solid var(--border);
+      color: var(--fg-primary);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .action-tile:hover { border-color: var(--accent); background: var(--bg-hover); }
+    .action-tile.danger:hover { border-color: var(--error); }
+
+    .action-rows { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+    .action-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: var(--fg-primary);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+    .action-row:hover { background: var(--bg-field); }
+    .row-left { display: flex; align-items: center; gap: 8px; }
+
+    /* Logcat Toolbar & Stream */
+    .logcat-toolbar {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .search-box {
+      flex: 1;
+      min-width: 240px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg-field);
+      border: 1px solid var(--border);
+      transition: border-color 120ms ease;
+    }
+    .search-box:focus-within { border-color: var(--accent); }
+    .search-box input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--fg-primary);
+      font-size: 12px;
+    }
+    .search-box input::placeholder { color: var(--fg-placeholder); }
+
+    .pill-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: var(--radius-md);
+      background: var(--bg-field);
+      border: 1px solid var(--border);
+      color: var(--fg-primary);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .lvl-chips { display: flex; align-items: center; gap: 4px; }
+    .lvl-chip {
+      padding: 2px 6px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .lvl-chip:hover { color: var(--fg-primary); }
+    .lvl-chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+
+    .log-stream { max-height: 240px; overflow-y: auto; }
+    .log-row {
+      height: 24px;
+      line-height: 24px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-right: 12px;
+      border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 55%, transparent);
+    }
+    .log-row:hover { background: color-mix(in srgb, var(--bg-hover) 70%, transparent); }
+    .log-row.row-err { background: color-mix(in srgb, var(--error) 8%, transparent); }
+    .log-row.row-warn { background: color-mix(in srgb, var(--warning) 7%, transparent); }
+
+    .gutter-bar { width: 3px; align-self: stretch; flex-shrink: 0; }
+    .bar-V { background: var(--fg-muted); opacity: 0.45; }
+    .bar-D { background: var(--link); }
+    .bar-I { background: var(--success); }
+    .bar-W { background: var(--warning); }
+    .bar-E { background: var(--error); }
+
+    .lvl-badge {
+      width: 20px;
+      height: 16px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .pill-V { color: var(--fg-muted); border: 1px solid var(--border); }
+    .pill-D { color: var(--link); border: 1px solid color-mix(in srgb, var(--link) 38%, transparent); background: color-mix(in srgb, var(--link) 12%, transparent); }
+    .pill-I { color: var(--success); border: 1px solid color-mix(in srgb, var(--success) 38%, transparent); background: color-mix(in srgb, var(--success) 12%, transparent); }
+    .pill-W { color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 38%, transparent); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+    .pill-E { color: var(--error); border: 1px solid color-mix(in srgb, var(--error) 38%, transparent); background: color-mix(in srgb, var(--error) 12%, transparent); }
+
+    .lvl-V { color: var(--fg-muted); }
+    .lvl-D { color: var(--link); }
+    .lvl-I { color: var(--success); }
+    .lvl-W { color: var(--warning); }
+    .lvl-E { color: var(--error); }
+
+    .log-time { width: 86px; flex-shrink: 0; color: var(--fg-muted); }
+    .log-tag { width: 108px; flex-shrink: 0; }
+    .log-msg { flex: 1; min-width: 0; }
+    .source-link { color: var(--link); text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; font-weight: 500; }
+    .sys-frame { color: var(--fg-muted); opacity: 0.78; }
+
+    /* Summary Cards */
+    .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    @media (max-width: 800px) { .summary-grid { grid-template-columns: 1fr; } }
+    .summary-card { padding: 12px; display: flex; flex-direction: column; gap: 4px; }
+    .summary-card h2 { font-size: 12px; font-weight: 600; }
+
+    /* Quick Menu Modal */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.48);
+      display: none;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 80px 16px 16px;
+      z-index: 50;
+    }
+    .modal-overlay.open { display: flex; }
+    .modal-box { width: 100%; max-width: 460px; box-shadow: var(--shadow-modal); }
+    .modal-input-row { padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; gap: 8px; }
+    .modal-input-row input { width: 100%; background: transparent; border: none; outline: none; color: var(--fg-primary); font-size: 12px; }
+    .modal-sub { padding: 6px 12px; background: var(--bg-field); border-bottom: 1px solid var(--border-subtle); color: var(--fg-muted); display: flex; justify-content: space-between; }
+    .modal-list { padding: 6px; max-height: 270px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--bg-card);
+      border: 1px solid var(--accent);
+      box-shadow: var(--shadow-modal);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms ease;
+      max-width: 420px;
+    }
+    .toast.show { opacity: 1; }
+
+    /* Subtle Scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="page-header">
+      <div>
+        <div class="title-row">
+          <span class="dot dot-ok"></span>
+          <h1>Android OToolkit · OpenIDEA UI 视觉基线原型</h1>
+          <span class="tag-pill">JetBrains Islands × Tango ADB × BetterLogcat</span>
+        </div>
+        <p class="subtitle">零依赖纯 Vanilla HTML/CSS/JS 视觉样板 · 可切换暗/亮主题、切换设备、体验 ADB Quick Menu 与 Logcat 过滤跳转</p>
+      </div>
+      <div class="header-actions">
+        <button id="themeToggleBtn" class="btn" onclick="toggleTheme()">切换亮色主题</button>
+        <button class="btn btn-primary" onclick="openPalette()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          ADB Quick Menu
+        </button>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <!-- Top Run Bar -->
+      <div class="island run-bar">
+        <div class="breadcrumb">
+          <strong>OToolkitDemo</strong>
+          <span class="muted">/</span>
+          <span class="mono muted">MainActivity.kt</span>
+        </div>
+        <div class="run-controls">
+          <div class="run-pill">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+            <strong>Android: app (debug)</strong>
+            <span class="muted">·</span>
+            <span id="topBarDevice" class="muted">Pixel 8 Pro</span>
+          </div>
+          <button class="icon-btn" title="Run Android: app (debug)" onclick="showToast('Gradle :app:assembleDebug → adb install -r -t → 启动 .MainActivity')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--success)" stroke="var(--success)" stroke-width="1.5"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          </button>
+          <button class="icon-btn" title="Launch Scrcpy" onclick="showToast('已打开 Scrcpy · Pixel 8 Pro (1080p · 8M · Stay Awake)')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Split -->
+      <div class="main-grid">
+        <!-- Editor Island -->
+        <div class="island editor-pane">
+          <div class="panel-header">
+            <div class="breadcrumb">
+              <span class="tab-chip mono">MainActivity.kt</span>
+              <span class="muted">app/src/main/kotlin/com/example/ui/</span>
+            </div>
+            <span id="editorCursor" class="mono muted tabular">Ln 38, Col 9</span>
+          </div>
+          <div class="code-body mono">
+            <div class="code-line"><span class="line-no tabular">37</span><span>class MainActivity : ComponentActivity() {</span></div>
+            <div class="code-line"><span class="line-no tabular">38</span><span>&nbsp;&nbsp;&nbsp;&nbsp;override fun onCreate(savedInstanceState: Bundle?) {</span></div>
+            <div class="code-line"><span class="line-no tabular">39</span><span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;super.onCreate(savedInstanceState)</span></div>
+            <div class="code-line"><span class="line-no tabular">40</span><span class="muted">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;// 点击下方 Logcat 中的高亮源码堆栈体验跳转</span></div>
+            <div class="code-line"><span class="line-no tabular">41</span><span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;val profile = repository.loadCachedUser()</span></div>
+            <div id="line42" class="code-line"><span class="line-no tabular">42</span><span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;renderHeader(profile!!.displayName)</span></div>
+            <div class="code-line"><span class="line-no tabular">43</span><span>&nbsp;&nbsp;&nbsp;&nbsp;}</span></div>
+            <div class="code-line"><span class="line-no tabular">44</span><span>}</span></div>
+          </div>
+          <div class="panel-footer">
+            <span>Kotlin · UTF-8 · LF</span>
+            <span>视觉规范：1px 细边框 · 单色 1.5px–1.8px 线性 SVG 图标 · 无杂乱 Emoji</span>
+          </div>
+        </div>
+
+        <!-- Right Sidebar Island -->
+        <div class="island">
+          <div class="panel-header">
+            <div class="breadcrumb">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 16V9a7 7 0 0 1 14 0v7"/><path d="M4 16h16"/><path d="m8 3 1.5 2.5M16 3l-1.5 2.5"/></svg>
+              <strong>Android OToolkit</strong>
+            </div>
+            <div class="run-controls">
+              <button class="icon-btn" title="Refresh Devices (btn:refresh)" onclick="showToast('已刷新设备列表 (3 台) 与项目模块 (:app)')">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+              </button>
+              <button class="icon-btn" title="ADB Wi-Fi (btn:wifi)" onclick="showToast('ADB Wi-Fi：USB 转 TCP/IP 5555 或 Android 11+ 配对码')">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+              </button>
+              <button class="icon-btn" title="ADB Quick Menu (btn:quick_menu)" onclick="openPalette()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              </button>
+              <button class="icon-btn" title="Focus Logcat (btn:logcat)" onclick="document.getElementById('logFilterInput').focus()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="sidebar-body">
+            <div>
+              <div class="section-head">
+                <span class="section-label">Devices</span>
+                <span class="muted tabular">2 online · 1 unauth</span>
+              </div>
+              <div id="deviceList" class="device-list"></div>
+            </div>
+
+            <div class="divider">
+              <div class="section-head">
+                <div style="min-width: 0;">
+                  <div class="section-label">Target App</div>
+                  <div class="mono truncate" style="font-weight: 500; margin-top: 2px;">com.example.demo.debug</div>
+                </div>
+                <button class="badge" style="cursor: pointer;" onclick="showToast('切换模块/变体或手动覆盖 AppTargetOverride')">:app · debug ▾</button>
+              </div>
+
+              <div class="action-grid">
+                <button class="action-tile" onclick="showToast('am start -n com.example.demo.debug/.MainActivity')">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  <span>Start</span>
+                </button>
+                <button class="action-tile" onclick="showToast('am force-stop → am start (.MainActivity)')">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--link)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+                  <span>Restart</span>
+                </button>
+                <button class="action-tile" onclick="showToast('pm clear → am start (5s 内闭环完成)')">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--warning)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/></svg>
+                  <span>Clear+Run</span>
+                </button>
+                <button class="action-tile danger" onclick="showToast('am force-stop com.example.demo.debug')">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--error)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                  <span>Kill</span>
+                </button>
+              </div>
+
+              <div class="action-rows">
+                <button class="action-row" onclick="toggleLayoutBounds()">
+                  <span class="row-left">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+                    Layout Bounds
+                  </span>
+                  <span id="layoutBoundsBadge" class="badge mono">OFF</span>
+                </button>
+                <button class="action-row" onclick="showToast('读取 AndroidManifest.xml：12 项运行时权限可 Grant / Revoke')">
+                  <span class="row-left">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    Runtime Permissions
+                  </span>
+                  <span class="muted tabular">12 ▸</span>
+                </button>
+                <button class="action-row" onclick="showToast('白名单校验 + shell_escape_posix 转义后发送 Deep Link')">
+                  <span class="row-left">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                    Send Deep Link
+                  </span>
+                  <span class="mono muted truncate" style="max-width: 130px;">myapp://home</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Logcat Island -->
+      <div class="island">
+        <div class="logcat-toolbar">
+          <div class="breadcrumb">
+            <strong>Android Logcat</strong>
+            <span id="logCountBadge" class="badge mono tabular">8</span>
+          </div>
+
+          <button class="pill-toggle" onclick="toggleAppOnly()">
+            <span id="appOnlyDot" class="dot dot-ok"></span>
+            <span class="mono">package:mine</span>
+            <span class="muted tabular">(4821)</span>
+          </button>
+
+          <div class="search-box">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="logFilterInput" class="mono" type="text" placeholder="tag:OkHttp  -tag:Choreographer  level:W  或关键词..." />
+            <button id="caseToggle" class="lvl-chip mono" title="区分大小写 (Cc)" onclick="toggleCase()">Cc</button>
+          </div>
+
+          <div class="lvl-chips mono">
+            <button data-lvl="V" class="lvl-chip" onclick="setMinLevel('V')">V+</button>
+            <button data-lvl="D" class="lvl-chip" onclick="setMinLevel('D')">D+</button>
+            <button data-lvl="W" class="lvl-chip" onclick="setMinLevel('W')">W+</button>
+            <button data-lvl="E" class="lvl-chip" onclick="setMinLevel('E')">E</button>
+          </div>
+
+          <div class="run-controls" style="padding-left: 6px; border-left: 1px solid var(--border-subtle);">
+            <button id="pauseBtn" class="icon-btn" title="暂停自动滚动" onclick="togglePause()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <button class="icon-btn" title="重置过滤条件" onclick="clearFilter()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+            </button>
+            <button class="icon-btn" title="导出 .log" onclick="showToast('已导出当前缓冲日志至 logcat_20261128.log')">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="logContainer" class="log-stream mono"></div>
+      </div>
+    </div>
+
+    <div class="summary-grid">
+      <div class="island summary-card">
+        <h2>1. JetBrains Islands 层次规范</h2>
+        <p class="muted">低饱和中性底 + 10px 圆角岛屿卡片 + 1px 极细描边；禁用杂乱彩色 Emoji，全量采用 1.5px–1.8px 单色线性 SVG 图标。</p>
+      </div>
+      <div class="island summary-card">
+        <h2>2. Tango ADB / ADB Idea 效率</h2>
+        <p class="muted">设备卡直接露状态灯与传输标签（USB/Wi-Fi）；4 格高频动作条 + 带真实开关态的 Toggle；快捷键一键呼出模糊搜索 Quick Menu。</p>
+      </div>
+      <div class="island summary-card">
+        <h2>3. New Logcat + BetterLogcat</h2>
+        <p class="muted">单行查询框整合 tag:/-tag:/level:/Cc；每行左侧 3px 级别色条 + 柔和徽章；项目源码堆栈高亮可点、系统框架堆栈自动降灰。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADB Quick Menu Modal -->
+  <div id="paletteOverlay" class="modal-overlay">
+    <div class="island modal-box">
+      <div class="modal-input-row">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        <input id="paletteInput" type="text" placeholder="ADB Idea Quick Menu — 输入筛选（如 clear / wifi / scrcpy）..." />
+        <button class="badge mono" style="cursor: pointer;" onclick="closePalette()">ESC</button>
+      </div>
+      <div class="modal-sub">
+        <span id="paletteSubtitle">Pixel 8 Pro · com.example.demo.debug</span>
+        <span class="mono">↵ 执行</span>
+      </div>
+      <div id="paletteItems" class="modal-list"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const devices = [
+      { serial: '3A121FDH20019K', model: 'Pixel 8 Pro', android: 'Android 14', transport: 'USB', state: 'device' },
+      { serial: '192.168.1.23:5555', model: 'Xiaomi 14', android: 'Android 15', transport: 'Wi-Fi', state: 'device' },
+      { serial: '98B31FFAZ00321', model: 'OnePlus 12', android: 'Android 14', transport: 'USB', state: 'unauthorized' }
+    ];
+    let activeSerial = devices[0].serial;
+    let layoutBoundsOn = false;
+    let appOnly = true;
+    let caseSensitive = false;
+    let minLevel = 'V';
+    let paused = false;
+
+    const LEVEL_ORDER = { V: 0, D: 1, I: 2, W: 3, E: 4 };
+    const sampleLogs = [
+      { time: '23:54:01.102', pid: '4821', lvl: 'D', tag: 'OkHttp', msg: '--> GET https://api.example.com/v1/user/profile', app: true },
+      { time: '23:54:01.184', pid: '4821', lvl: 'I', tag: 'OkHttp', msg: '<-- 200 OK (82ms, 1.4KB json)', app: true },
+      { time: '23:54:01.210', pid: '1920', lvl: 'V', tag: 'Choreographer', msg: 'Skipped 32 frames! The application may be doing too much work.', app: false },
+      { time: '23:54:01.305', pid: '4821', lvl: 'W', tag: 'UserRepo', msg: 'Cache miss for displayName, falling back to null snapshot', app: true },
+      { time: '23:54:01.348', pid: '4821', lvl: 'E', tag: 'AndroidRuntime', msg: 'FATAL EXCEPTION: main — java.lang.NullPointerException', app: true },
+      { time: '23:54:01.348', pid: '4821', lvl: 'E', tag: 'AndroidRuntime', msg: '    at com.example.ui.MainActivity.onCreate(MainActivity.kt:42)', app: true, continuation: true, ownSource: true },
+      { time: '23:54:01.348', pid: '4821', lvl: 'E', tag: 'AndroidRuntime', msg: '    at android.app.Activity.performCreate(Activity.java:8595)', app: true, continuation: true, ownSource: false },
+      { time: '23:54:01.348', pid: '4821', lvl: 'E', tag: 'AndroidRuntime', msg: '    at android.os.Handler.dispatchMessage(Handler.java:106)', app: true, continuation: true, ownSource: false }
+    ];
+
+    const quickCommands = [
+      { title: 'ADB: Clear Data & Restart', hint: 'pm clear → am start' },
+      { title: 'ADB: Restart App', hint: 'force-stop → start' },
+      { title: 'ADB: Force Stop App', hint: 'am force-stop' },
+      { title: 'ADB Wi-Fi: Switch USB to TCP/IP 5555', hint: 'wireless debug' },
+      { title: 'ADB Wi-Fi: Pair Device (Android 11+)', hint: 'adb pair' },
+      { title: 'Scrcpy: Launch Mirror (1080p · Stay Awake)', hint: 'terminal hosted' },
+      { title: 'Device: Take Screenshot & Preview', hint: 'screencap → pull' },
+      { title: 'ADB: Grant / Revoke Runtime Permissions', hint: '12 permissions' },
+      { title: 'ADB: Uninstall App', hint: 'adb uninstall' }
+    ];
+
+    let toastTimer;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function toggleTheme() {
+      const root = document.documentElement;
+      const isDark = root.getAttribute('data-theme') !== 'light';
+      root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+      document.getElementById('themeToggleBtn').textContent = isDark ? '切换暗色主题' : '切换亮色主题';
+    }
+
+    function renderDevices() {
+      const root = document.getElementById('deviceList');
+      root.innerHTML = '';
+      devices.forEach((d) => {
+        const isActive = d.serial === activeSerial;
+        const isUnauth = d.state !== 'device';
+        const row = document.createElement('div');
+        row.className = `device-item${isActive ? ' active' : ''}`;
+        row.onclick = () => {
+          if (isUnauth) {
+            showToast('设备未授权 USB 调试：请在手机屏幕勾选「一律允许」并点击确定');
+            return;
+          }
+          activeSerial = d.serial;
+          document.getElementById('topBarDevice').textContent = d.model;
+          document.getElementById('paletteSubtitle').textContent = `${d.model} · com.example.demo.debug`;
+          renderDevices();
+          showToast(`已切换活动设备：${d.model} (${d.transport})`);
+        };
+
+        const left = document.createElement('div');
+        left.className = 'device-left';
+        const dot = document.createElement('span');
+        dot.className = `dot ${isUnauth ? 'dot-warn' : isActive ? 'dot-ok' : 'dot-idle'}`;
+        const info = document.createElement('div');
+        info.className = 'device-info';
+        const name = document.createElement('div');
+        name.className = 'device-name truncate';
+        name.textContent = d.model;
+        const meta = document.createElement('div');
+        meta.className = 'device-meta mono truncate';
+        meta.textContent = `${d.android} · ${d.serial}`;
+        info.append(name, meta);
+        left.append(dot, info);
+
+        const right = document.createElement('div');
+        right.className = 'device-right';
+        const badge = document.createElement('span');
+        badge.className = isUnauth ? 'badge mono pill-W' : 'badge mono';
+        badge.textContent = isUnauth ? 'Unauth' : d.transport;
+        right.appendChild(badge);
+
+        if (!isUnauth) {
+          const shot = document.createElement('button');
+          shot.className = 'icon-btn';
+          shot.title = 'Take Screenshot';
+          shot.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>';
+          shot.onclick = (e) => { e.stopPropagation(); showToast(`截屏中转：${d.model} → screenshot_235401.png`); };
+          right.appendChild(shot);
+        }
+
+        row.append(left, right);
+        root.appendChild(row);
+      });
+    }
+
+    function toggleLayoutBounds() {
+      layoutBoundsOn = !layoutBoundsOn;
+      const badge = document.getElementById('layoutBoundsBadge');
+      badge.textContent = layoutBoundsOn ? 'ON' : 'OFF';
+      badge.className = layoutBoundsOn ? 'badge mono pill-I' : 'badge mono';
+      showToast(`debug.layout = ${layoutBoundsOn} · service call activity 1599295570 已立即生效`);
+    }
+
+    function matchesQuery(entry, rawQuery) {
+      if (appOnly && !entry.app) return false;
+      if (LEVEL_ORDER[entry.lvl] < LEVEL_ORDER[minLevel]) return false;
+      const tokens = rawQuery.trim().split(/\s+/).filter(Boolean);
+      const norm = (s) => (caseSensitive ? s : s.toLowerCase());
+      for (const tok of tokens) {
+        if (tok.startsWith('tag:')) {
+          if (!norm(entry.tag).includes(norm(tok.slice(4)))) return false;
+        } else if (tok.startsWith('-tag:')) {
+          if (norm(entry.tag).includes(norm(tok.slice(5)))) return false;
+        } else if (tok.startsWith('level:')) {
+          const l = tok.slice(6).toUpperCase();
+          if (LEVEL_ORDER[l] !== undefined && LEVEL_ORDER[entry.lvl] < LEVEL_ORDER[l]) return false;
+        } else {
+          if (!norm(`${entry.tag} ${entry.msg}`).includes(norm(tok))) return false;
+        }
+      }
+      return true;
+    }
+
+    function renderLogs() {
+      const q = document.getElementById('logFilterInput').value;
+      const container = document.getElementById('logContainer');
+      container.innerHTML = '';
+      const visible = sampleLogs.filter((l) => matchesQuery(l, q));
+      document.getElementById('logCountBadge').textContent = String(visible.length);
+
+      visible.forEach((l) => {
+        const row = document.createElement('div');
+        const tint = l.lvl === 'E' ? ' row-err' : l.lvl === 'W' ? ' row-warn' : '';
+        row.className = `log-row${tint}`;
+
+        const bar = document.createElement('span');
+        bar.className = `gutter-bar bar-${l.lvl}`;
+
+        const time = document.createElement('span');
+        time.className = 'log-time tabular';
+        time.textContent = l.continuation ? '' : l.time;
+
+        const badge = document.createElement('span');
+        badge.className = `lvl-badge pill-${l.lvl}`;
+        badge.textContent = l.lvl;
+        if (l.continuation) badge.style.opacity = '0.35';
+
+        const tag = document.createElement('span');
+        tag.className = `log-tag truncate lvl-${l.lvl}`;
+        tag.textContent = l.continuation ? '' : l.tag;
+
+        const msg = document.createElement('span');
+        msg.className = 'log-msg truncate';
+        if (l.continuation && l.ownSource) {
+          msg.className += ' source-link';
+          msg.textContent = `${l.msg}  ↗`;
+          msg.title = '点击跳转到项目源码 MainActivity.kt:42';
+          msg.onclick = () => {
+            const target = document.getElementById('line42');
+            target.style.background = 'color-mix(in srgb, var(--accent) 24%, transparent)';
+            document.getElementById('editorCursor').textContent = 'Ln 42, Col 9';
+            showToast('已跳转到 app/src/main/kotlin/com/example/ui/MainActivity.kt:42');
+            setTimeout(() => { target.style.background = ''; }, 1400);
+          };
+        } else if (l.continuation && !l.ownSource) {
+          msg.className += ' sys-frame';
+          msg.textContent = l.msg;
+        } else {
+          msg.textContent = l.msg;
+        }
+
+        row.append(bar, time, badge, tag, msg);
+        container.appendChild(row);
+      });
+
+      if (visible.length === 0) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'padding: 20px; text-align: center; color: var(--fg-muted);';
+        empty.textContent = '无匹配日志 — 试试清除过滤条件或切换级别';
+        container.appendChild(empty);
+      }
+    }
+
+    function toggleAppOnly() {
+      appOnly = !appOnly;
+      document.getElementById('appOnlyDot').className = appOnly ? 'dot dot-ok' : 'dot dot-idle';
+      renderLogs();
+    }
+
+    function toggleCase() {
+      caseSensitive = !caseSensitive;
+      document.getElementById('caseToggle').classList.toggle('active', caseSensitive);
+      renderLogs();
+    }
+
+    function setMinLevel(lvl) {
+      minLevel = lvl;
+      document.querySelectorAll('.lvl-chip[data-lvl]').forEach((el) => {
+        el.classList.toggle('active', el.dataset.lvl === minLevel);
+      });
+      renderLogs();
+    }
+
+    function togglePause() {
+      paused = !paused;
+      document.getElementById('pauseBtn').classList.toggle('active', paused);
+      showToast(paused ? '已暂停 Logcat 自动滚动' : '已恢复 Logcat 自动滚动');
+    }
+
+    function clearFilter() {
+      document.getElementById('logFilterInput').value = '';
+      setMinLevel('V');
+      renderLogs();
+    }
+
+    function renderPalette(filter = '') {
+      const box = document.getElementById('paletteItems');
+      box.innerHTML = '';
+      const q = filter.trim().toLowerCase();
+      quickCommands
+        .filter((c) => !q || c.title.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q))
+        .forEach((c) => {
+          const item = document.createElement('button');
+          item.className = 'action-row';
+          const left = document.createElement('span');
+          left.style.fontWeight = '500';
+          left.textContent = c.title;
+          const right = document.createElement('span');
+          right.className = 'mono muted';
+          right.textContent = c.hint;
+          item.append(left, right);
+          item.onclick = () => { closePalette(); showToast(`执行命令：${c.title}`); };
+          box.appendChild(item);
+        });
+    }
+
+    function openPalette() {
+      const overlay = document.getElementById('paletteOverlay');
+      overlay.classList.add('open');
+      const input = document.getElementById('paletteInput');
+      input.value = '';
+      renderPalette('');
+      setTimeout(() => input.focus(), 10);
+    }
+
+    function closePalette() {
+      document.getElementById('paletteOverlay').classList.remove('open');
+    }
+
+    document.getElementById('paletteOverlay').onclick = (e) => { if (e.target.id === 'paletteOverlay') closePalette(); };
+    document.getElementById('paletteInput').oninput = (e) => renderPalette(e.target.value);
+    document.getElementById('logFilterInput').oninput = renderLogs;
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePalette(); });
+
+    renderDevices();
+    setMinLevel('V');
+  </script>
+</body>
+</html>

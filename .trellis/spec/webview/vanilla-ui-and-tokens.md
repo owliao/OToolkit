@@ -1,14 +1,26 @@
-# Vanilla WebView UI & Theme Tokens
+# Vanilla WebView UI, Visual Baseline & Theme Tokens
 
 > 源文档依据：[android_otoolkit_plan.md](../../../android_otoolkit_plan.md) 第 1.3、5.5、6.2 节。
+> 锁定视觉样板：[docs/ui-prototype.html](../../../docs/ui-prototype.html)（零依赖可离线打开，暗/亮双主题对照）。
 
 ---
 
-## 1. 零打包文件结构（`web/logcat/`）
+## 1. 视觉风格基线（已锁定）
+
+融合 **JetBrains Islands New UI + Tango ADB / ADB Pro + Android Studio New Logcat / BetterLogcat**：
+
+- **克制的中性层次**：低饱和中性底色 + 岛屿圆角（`10px` 面板、`7px–8px` 控件/卡片、`5px` 徽章）+ `1px` 极细边框（`var(--border)` / `var(--border-subtle)`）。
+- **单色线性图标规范**：统一使用 `1.5px–1.8px` 描边单色内联 SVG 图标，**禁止**在 WebView 工具栏、按钮、徽章中混用杂乱的彩色 Emoji。
+- **语义色收敛**：仅在关键状态位使用语义色——在线绿、未授权/警告橙、错误/销毁红、项目源码链接与焦点强调蓝；普通日志正文始终使用主文本色。
+- **等宽数字对齐**：时间、PID、计数器、序列号统一采用等宽字体 + `font-variant-numeric: tabular-nums`。
+
+---
+
+## 2. 零打包文件结构（`web/logcat/`）
 
 ```text
 web/logcat/
-├── index.html      # 语义化布局：顶部工具栏 + 虚拟滚动主视口
+├── index.html      # 语义化布局：单行工具栏 + 虚拟滚动主视口
 ├── app.js          # 状态管理、RingBuffer、threadtime 解析、组合过滤、window.openidea 桥接
 └── style.css       # OpenIDEA CSS Design Tokens 绑定与日志级别语义色
 ```
@@ -19,33 +31,34 @@ web/logcat/
 
 ---
 
-## 2. 顶部工具栏与主体布局
+## 3. 顶部单行工具栏与日志行视觉结构
 
-顶部工具栏固定包含：
-1. 设备标签（展示 `model` / `serial`）
-2. 包名 / PID 过滤开关
-3. 日志级别下拉（`V` / `D` / `I` / `W` / `E`）
-4. 组合查询输入框
-5. 暂停自动滚动开关
-6. 清屏（仅清本地缓冲）
-7. 清设备缓存（向 WASM 发送 `clearDeviceLogcat` 触发 `logcat -c`）
-8. 导出 `.log`
+### 单行工具栏（对标 Android Studio New Logcat）
+1. 标题与当前可见条数徽章
+2. `package:mine`（含 PID 提示）药丸开关
+3. 统一结构化查询框（支持 `tag:` / `-tag:` / `level:` / `pid:` / `/regex/` / 关键词），框内右侧内嵌 `Cc`（区分大小写）切换按钮
+4. 快捷最低级别 Chip（`V+` / `D+` / `W+` / `E`）
+5. 工具图标组：暂停自动滚动、清屏 / 清设备缓存（`logcat -c`）、导出 `.log`
 
-主体日志区约束：
-- 等宽字体 + **固定行高 `20px`**（便于 O(1) 虚拟滚动定位，不动态测量 DOM 行高）。
-- 虚拟滚动仅渲染「可视区 + 上下 20 行缓冲」DOM 节点，禁止把 10,000 行全部挂载到 DOM。
-- 所有日志文本必须用 `textContent` 写入（源码堆栈行可拆分安全文本节点 + 可点击 `<span>`/`<button>`），**严禁把原始日志直接拼入 `innerHTML`**。
+### 日志行与虚拟滚动（对标 BetterLogcat）
+- 固定行高（`20px–24px`，全表等高便于 O(1) 虚拟滚动定位），仅渲染「可视区 + 上下 20 行缓冲」。
+- 行内布局从左到右：
+  1. **`3px` 左侧级别竖条**（`bar-V/D/I/W/E`）
+  2. 等宽时间戳（续行留空）
+  3. 紧凑单字母级别徽章（`V`/`D`/`I`/`W`/`E`，柔和半透明底 + 细边框）
+  4. 定宽截断 Tag（对应级别色）
+  5. 消息正文（`E`/`W` 整行叠极浅语义底色增强扫描效率）
+- **堆栈视觉分层**：
+  - 属于当前项目包名的源码行：使用链接强调色 + 点状下划线 + `↗` 提示可点击跳转；
+  - 系统/三方框架堆栈行：降灰弱化（`var(--fg-muted)`）。
+- **XSS 防护**：所有日志文本一律使用 `textContent` 写入，**严禁把原始日志直接拼入 `innerHTML`**。
 
 ---
 
-## 3. OpenIDEA CSS Design Tokens 绑定
+## 4. OpenIDEA CSS Design Tokens 绑定
 
-基础界面色必须引用宿主注入的 CSS 变量：
-- 编辑器/日志区背景：`var(--bg-editor)`
-- 工具栏背景：`var(--bg-toolbar)`
-- 主文本：`var(--fg-primary)`
-- 弱化/元数据文本：`var(--fg-muted)`
-- 分割线与边框：`var(--border-subtle)`
-
-日志级别色标（`V` / `D` / `I` / `W` / `E` / `F`）：
-- 分别为亮色主题与暗色主题提供高对比度语义色，确保在默认亮/暗及第三方主题下均清晰可辨。
+优先复用 OpenIDEA `src/styles/tokens.css` 注入的宿主变量（以 M0/M3 实测为准，并在 `style.css` 提供合理 fallback）：
+- 背景层次：`--bg-app`、`--bg-editor`、`--bg-toolbar`、`--bg-field`、`--bg-popup`
+- 文本与边框：`--fg-primary`、`--fg-muted`、`--border`、`--border-subtle`
+- 强调与圆角：`--accent`、`--radius-*`
+- 日志级别色标（`V` / `D` / `I` / `W` / `E` / `F`）：分别为亮色主题与暗色主题提供高对比度语义色，确保默认亮/暗与第三方主题（如 Catppuccin）下均清晰可读。
