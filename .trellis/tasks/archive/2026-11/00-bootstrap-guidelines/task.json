@@ -3,7 +3,7 @@
   "name": "00-bootstrap-guidelines",
   "title": "Bootstrap Guidelines",
   "description": "Fill in project development guidelines for AI agents",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": "docs",
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "owliao",
   "assignee": "owliao",
   "createdAt": "2026-11-27",
-  "completedAt": null,
+  "completedAt": "2026-11-28",
   "branch": null,
   "base_branch": null,
   "worktree_path": null,
@@ -21,9 +21,12 @@
   "children": [],
   "parent": null,
   "relatedFiles": [
-    ".trellis/spec/backend/",
-    ".trellis/spec/frontend/"
+    ".trellis/spec/rust-plugin/",
+    ".trellis/spec/webview/",
+    ".trellis/spec/guides/",
+    "DEVELOPMENT_PLAN.md",
+    "docs/ui-prototype.html"
   ],
-  "notes": "First-time setup task created by trellis init (fullstack project)",
+  "notes": "Bootstrapped OToolkit Rust/WASM plugin specs, WebView visual baseline prototype, and development progress plan",
   "meta": {}
 }

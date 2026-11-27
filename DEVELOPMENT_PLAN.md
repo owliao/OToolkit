@@ -8,6 +8,59 @@
 
 ---
 
+## 零、开发进度看板（Progress Dashboard）
+
+> **状态说明**：`✅ 已完成` · `🚧 进行中` · `⬜ 未开始` · `⛔ 阻塞` · `⏸ 暂缓`
+> **维护规则**：每完成或开启一个 Step，同步更新下表状态、关联 Trellis Task、Commit 与日期，并勾选第三章对应条目。
+
+### 里程碑总览
+
+| 阶段 | 里程碑目标 | 进度 | 状态 | 备注 |
+| :--- | :--- | :---: | :---: | :--- |
+| **Prep** | 工程设计、Trellis 规范与 UI 视觉基线 | 3 / 3 | ✅ 已完成 | EDD + 13 份 Spec + 离线 UI 原型已归档 |
+| **Phase 0 (M0)** | 技术验证 Spike（S-01 ~ S-04） | 0 / 4 | ⬜ 未开始 | 下一阶段重点，先验证宿主能力再大规模编码 |
+| **Phase 1 (M1)** | 纯逻辑核心层与 Fixtures 单测 | 0 / 4 | ⬜ 未开始 | 依赖 M0 锁定脚手架 |
+| **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 0 / 6 | ⬜ 未开始 | 首个可上架版本 |
+| **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 0 / 4 | ⬜ 未开始 | 零切窗开发闭环 |
+| **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 0 / 5 | ⬜ 未开始 | 对齐 `docs/ui-prototype.html` |
+| **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 0 / 3 | ⏸ 暂缓 | 按社区反馈排期 |
+
+### 全量 Step 进度追踪表
+
+| Step | 阶段 | 核心内容 | 覆盖需求 | 状态 | Trellis Task | Commit | 更新日期 |
+| :--- | :---: | :--- | :--- | :---: | :--- | :---: | :---: |
+| **Prep.1** | Prep | 完成工程设计文档（EDD） | FR-01~09 / NFR | ✅ 已完成 | — | `edd224a` | 2026-11-27 |
+| **Prep.2** | Prep | 初始化 Trellis（Antigravity/`native`）与 13 份项目 Spec | NFR-01~06 | ✅ 已完成 | `00-bootstrap-guidelines` | `4aaaa0d` | 2026-11-27 |
+| **Prep.3** | Prep | 锁定 UI 视觉基线原型、补齐 `.gitignore` 与开发计划 | FR-01 / FR-07 | ✅ 已完成 | `00-bootstrap-guidelines` | `bd5c615` | 2026-11-28 |
+| **0.1** | M0 | 脚手架 + `process:adb` 权限验证（S-01） | NFR-02 / NFR-06 | ⬜ 未开始 | — | — | — |
+| **0.2** | M0 | Gradle 调用策略实测与锁定（S-02） | FR-06 / NFR-04 | ⬜ 未开始 | — | — | — |
+| **0.3** | M0 | `run-exited` + `tasks::begin` 60s 安装验证（S-03） | FR-06 / NFR-01 | ⬜ 未开始 | — | — | — |
+| **0.4** | M0 | `ProcessLog` & WebView `pty-spawn` 清理验证（S-04） | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
+| **1.1** | M1 | 核心数据模型与 `OToolkitError` / stderr 诊断映射 | FR-01~06 / NFR-05 | ⬜ 未开始 | — | — | — |
+| **1.2** | M1 | `validation.rs` 双防线校验 + `shell_escape_posix` 单测 | FR-03 / NFR-02 | ⬜ 未开始 | — | — | — |
+| **1.3** | M1 | `adb devices -l` / `ip route` 纯解析 + Fixtures 单测 | FR-01 / FR-02 / NFR-04 | ⬜ 未开始 | — | — | — |
+| **1.4** | M1 | Gradle（Groovy/KTS）+ Manifest 流式解析 + 单测 | FR-03 / FR-06 / NFR-06 | ⬜ 未开始 | — | — | — |
+| **2.1** | M1 | `state.rs` 存储/LRU + `lib.rs` 状态机与 `resolve_active_device` | FR-01 / NFR-01 / NFR-05 | ⬜ 未开始 | — | — | — |
+| **2.2** | M1 | `adb` 执行封装与 Wi-Fi 无线调试（USB 转 5555 / `adb pair`） | FR-01 / FR-02 / NFR-04 | ⬜ 未开始 | — | — | — |
+| **2.3** | M1 | ADB Idea 全套动作、安全截屏与 `adb shell` 终端托管 | FR-03 / FR-04 / NFR-02 | ⬜ 未开始 | — | — | — |
+| **2.4** | M1 | Scrcpy 投屏参数组装与 Terminal 托管 | FR-05 / NFR-03 / NFR-04 | ⬜ 未开始 | — | — | — |
+| **2.5** | M1 | `Body::Tree` 零阻塞侧边栏视图与 Key 路由分发 | FR-01~05 / NFR-01 | ⬜ 未开始 | — | — | — |
+| **2.6** | M1 | 双主题图标、真机回归与 `v0.1.0` 打包上架 | NFR-06 | ⬜ 未开始 | — | — | — |
+| **3.1** | M2 | 轻量 Gradle Build & Run 流水线（防重入 + 签名恢复） | FR-06 / NFR-01 / NFR-05 | ⬜ 未开始 | — | — | — |
+| **3.2** | M2 | 原生 `ProcessLog` 实时 Logcat（PID/Errors/Crash 预设） | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
+| **3.3** | M2 | `.apk` 右键 `FileActions` 直接安装 | FR-04 / NFR-01 | ⬜ 未开始 | — | — | — |
+| **3.4** | M2 | 真实 Android 项目零切窗闭环验收与 `v0.2.0` 发布 | FR-06 / FR-07 | ⬜ 未开始 | — | — | — |
+| **4.1** | M3 | `web/logcat/` 零打包界面与 OpenIDEA Theme Tokens | FR-07 / NFR-02 | ⬜ 未开始 | — | — | — |
+| **4.2** | M3 | 环形缓冲、100ms 批量节流虚拟滚动与组合查询引擎 | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
+| **4.3** | M3 | WASM ↔ WebView 协议桥接与 Kotlin/Java 堆栈跳转源码 | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
+| **4.4** | M3 | AVD 模拟器列表与一键托管启动 | FR-08 / NFR-02 | ⬜ 未开始 | — | — | — |
+| **4.5** | M3 | 高频压测 30s 无掉帧验收与 `v0.3.0` 发布 | FR-07 / FR-08 | ⬜ 未开始 | — | — | — |
+| **5.1** | M4 | `VectorDrawable` XML 实时预览 & SVG 互转 | FR-09 | ⏸ 暂缓 | — | — | — |
+| **5.2** | M4 | `libs.versions.toml`（Version Catalog）跳转与提示 | FR-09 | ⏸ 暂缓 | — | — | — |
+| **5.3** | M4 | `strings.xml` 多语言表格编辑 | FR-09 | ⏸ 暂缓 | — | — | — |
+
+---
+
 ## 一、需求点全景清单
 
 ### 1.1 功能需求（Functional Requirements）
