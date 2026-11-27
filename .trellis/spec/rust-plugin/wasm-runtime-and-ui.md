@@ -1,0 +1,69 @@
+# WASM Runtime, UI Rendering & Lifecycle Rules
+
+> 源文档依据：[android_otoolkit_plan.md](../../../android_otoolkit_plan.md) 第 1.3、二、四、5.3、5.4 节。
+
+---
+
+## 1. 零阻塞渲染与冷启动恢复（CRITICAL）
+
+OpenIDEA 随时可能触发 `Views::render()`，且空闲约 5 分钟后可能回收 WASM 实例。
+
+- **`Views::render()` 必须纯内存渲染（`< 5ms`）**：只读 `self.env_error`、`self.cached_devices`、`self.cached_project`、`self.state`、`self.expanded_nodes`。
+- **严禁**在 `Views::render()` 中调用任何外部进程（如 `adb devices -l`）或重型文件扫描。
+- 若 `!self.initialized`：`render()` 返回轻量的「点击 Refresh 加载设备」占位节点（或在 `activate` 预热），首次进入命令或 `handle()` 时执行 `ensure_loaded()` 从 `host::storage` 恢复 `PersistedState` 并按需刷新缓存。
+- 展开/折叠状态维护：`ViewEvent::Expand(key)` / `ViewEvent::Collapse(key)` 更新 `self.expanded_nodes` 并调用 `host::refresh_view("android.devices")`。
+
+---
+
+## 2. 耗时操作与进程托管分类
+
+WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗时归类：
+
+| 类别 | 典型动作 | 托管方式 |
+| :--- | :--- | :--- |
+| **短耗时同步（< 5s）** | `devices.refresh`、`app.start/restart/clearData/kill`、`app.permissions`、`app.deepLink`、`device.layoutBounds` | 同步执行 + 刷新视图/通知 |
+| **中耗时非交互（5s–60s）** | `wifi.connectUsb`、`wifi.pair`、`app.uninstall`、`device.screenshot`、`adb install` | **必须包裹 `tasks::begin`**（超时放宽至 60s） |
+| **交互/长生命周期进程** | `device.shell`、`device.scrcpy`、`emulator` | **必须交由 `host::open_terminal`** 托管，关标签即杀进程 |
+| **编译与实时日志** | Gradle assemble、M2 Logcat、M3 Logcat | `host::start_run`（Run 面板）、`host::open_log_tab`（`ProcessLog`）、WebView `pty-spawn` |
+
+---
+
+## 3. `Body::Tree` Key 路由规范（`src/views/device_tree.rs`）
+
+所有树节点与工具栏按钮 Key 必须遵循统一前缀协议，且 Key 构造与解析函数集中放在 `src/views/device_tree.rs`（禁止在多处手拼字符串）：
+
+- **工具栏按钮**：`btn:refresh`、`btn:wifi`、`btn:quick_menu`、`btn:logcat`
+- **分组节点**：`section:env_warning`（仅异常时显示）、`section:devices`、`section:app`、`section:recent`
+- **设备与设备动作**：`dev:<serial>`、`dev_act:<serial>:<activate|scrcpy|logcat_app|logcat_all|shell|screenshot|wifi_switch|wifi_disconn>`
+  - `wifi_switch` 仅在 USB 设备显示；`wifi_disconn` 仅在 Wi-Fi 设备显示；`activate` 仅在非当前活动设备显示。
+- **App 动作**：`app_act:<switch_target|start|restart|clear_restart|clear|kill|uninstall|permissions|deeplink|layout_bounds>`
+- **历史快捷项**：`recent_wifi:<index>`、`recent_link:<index>`
+
+---
+
+## 4. 设备自动解析策略 `resolve_active_device()`
+
+所有依赖目标设备的命令必须统一调用 `resolve_active_device()`，不得各自写设备选择分支：
+
+1. 若 `active_device_serial` 存在且在最新在线 `DeviceState::Device` 列表中 → 直接返回。
+2. 若在线设备恰好为 **1 台** → 自动选中、写入状态并返回（不弹选择器打断用户）。
+3. 若在线设备 **≥ 2 台** → 弹 `host::pick` 让用户选择并持久化。
+4. 若在线设备为 **0 台** → 存在 `Unauthorized` 设备时提示「请在手机上点击允许 USB 调试」；否则返回 `OToolkitError::NoDeviceConnected`。
+
+---
+
+## 5. Gradle Build & Run 并发防重入（`src/runner/gradle_run.rs`）
+
+- `AndroidOToolkit.pending_deploys` 以 `module_gradle_path`（如 `":app"`）为键，仅保留该模块**最新一次** `PendingDeployPipeline`（含 `run_id`）。
+- 在 `on_event(run-exited { id, status, killed })` 中：
+  1. 仅当 `pending_deploys` 中存在匹配该 `run_id` 的记录时才继续，并**立即 `remove`**；旧 `run_id` 退出时静默忽略，防止把旧产物错装到设备。
+  2. 若 `status != 0` 或 `killed == true`，提示构建失败/已取消并中止安装。
+  3. 仅当 `status == 0` 时进入 `find_built_apk()` → `tasks::begin` 执行 `adb install -r -t` → `am start`。
+
+---
+
+## 6. Scrcpy 托管规范（`src/runner/scrcpy.rs`）
+
+- 通过 `host::open_terminal(format!("Scrcpy · {model}"), "scrcpy", &args)` 启动，支持多设备多独立标签页。
+- 固定传入 `-s <serial>` 与 `--window-title "Android OToolkit · <model>"`，按 `ScrcpyOptions` 条件附加 `-m`（仅 `max_size > 0`）、`-b`（非空）、`--stay-awake`、`--turn-screen-off`、`--always-on-top`。
+- 启动前检查 `optional:process:scrcpy` 可用性，不可用时提示安装指引而非直接报错崩溃。
