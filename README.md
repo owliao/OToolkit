@@ -3,13 +3,20 @@
 All-in-one Android device debugging & workflow plugin for **OpenIDEA** — bringing Device Center, ADB Wi-Fi, ADB Idea actions, binary-safe screenshots, native Logcat, and Scrcpy screen mirroring directly into your IDE without switching windows.
 
 - **Plugin ID**: `owliao.android-otoolkit`
-- **Version**: `0.2.0` (M2 Dev-Loop Release)
+- **Version**: `0.3.0` (M3 Professional WebView Logcat & AVD Emulator Release)
 - **Target Runtime**: OpenIDEA `^1.4` (`wasm32-wasip2`, zero-blocking UI)
 
 ---
 
-## Features (`v0.2.0`)
+## Features (`v0.3.0`)
 
+- **🪵 Persistent Professional WebView Logcat (`android.logcat`, M3)**
+  - Dedicated bottom tool window (`web/logcat/`, zero-bundler pure Vanilla HTML/CSS/JS) bound to OpenIDEA CSS Design Tokens (dark/light theme adaptive).
+  - Defaults to the active device and active project package (`package:mine`), with inline **Start App** button to launch and auto-attach PID when stopped.
+  - Color-coded `3px` level gutter bars + `V/D/I/W/E/F` badges + soft `W/E/F` row tint, `RingBuffer(maxLines)` (`android.logcat.maxLines`, default `10,000`) + `100ms` throttled `24px` virtual scroll, and immediate `pty-ack` flow control (`adb logcat -v threadtime -T 200`).
+  - Unified structured query (`tag:`, `-tag:`, `level:`, `pid:`, `/regex/`, keywords + `Cc`), Pause auto-scroll, Clear view / Clear device (`adb logcat -c`), `.log` export via native save dialog, and **1-click Kotlin/Java stacktrace jump-to-source** (including `$inner`/Lambda classes).
+- **📱 AVD Emulator Discovery & Managed Launch (`emulator.launch`, M3)**
+  - Uses optional `process:emulator` capability to discover local AVDs (`emulator -list-avds`) and launch them in keyed OpenIDEA Terminal tabs (prevents duplicate AVD boots; closing tab stops cleanly; graceful degradation if `emulator` is missing or ungranted).
 - **🔨 Lightweight Gradle Build & Run (M2)**
   - Static Groovy & Kotlin DSL parsing (`settings.gradle(.kts)`, `build.gradle(.kts)`, multi-dimension `flavorDimensions`, `AndroidManifest.xml`) registers native OpenIDEA **Run Configurations** (`Android: app (debug)`, `Android: app (freeDebug)`, etc.) alongside the 1-click **`Android: Build, Install & Run (Gradle)`** action.
   - Chained `run-exited` / `terminal-exited` deploy pipeline with per-module `pending_deploys` deduplication (re-triggering ignores stale builds; failed builds abort before install).
@@ -60,7 +67,7 @@ Android OToolkit strictly follows the **principle of least privilege** and never
 | `process:adb` | Required | Device discovery, Wi-Fi ADB, ADB Idea app actions, shell, screenshot, and Logcat |
 | `process:scrcpy` | Optional | Launch Scrcpy screen mirroring in a managed Terminal tab |
 | `process:gradle` | Optional | Lightweight Gradle Build & Run (`Android: Build, Install & Run` and top-bar Run Configurations) |
-| `process:emulator` | Optional | Reserved for M3 AVD Emulator launch |
+| `process:emulator` | Optional | List local AVDs (`emulator -list-avds`) and launch emulators in managed Terminal tabs |
 | `project.write` | Optional | Save screenshots into a custom project-relative `android.screenshotDir` (defaults to plugin private directory without requiring `project.write`) |
 
 ---
@@ -72,6 +79,7 @@ Android OToolkit strictly follows the **principle of least privilege** and never
 | `adb.quick-menu` | Android: ADB Idea Quick Menu |
 | `devices.refresh` | Android: Refresh Devices |
 | `devices.select` | Android: Select Active Device |
+| `emulator.launch` | Android: Launch AVD Emulator |
 | `wifi.connect-usb` | Android: Connect Device via Wi-Fi (USB to TCP/IP) |
 | `wifi.pair` | Android: Pair Device via Wi-Fi (Android 11+) |
 | `app.build-and-run` | Android: Build, Install & Run (Gradle) |

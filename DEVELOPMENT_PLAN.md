@@ -22,7 +22,7 @@
 | **Phase 1 (M1)** | 纯逻辑核心层与 Fixtures 单测 | 4 / 4 | ✅ 已完成 | 41 单测 + `clippy` + `openidea-plugin check/build` 全绿（`273.9 KiB`） |
 | **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 6 / 6 | ✅ 已完成 | 68 单测（含 `MockHost`）+ `clippy` + `openidea-plugin build/check` 全绿（`458.3 KiB`）；待手工真机回归 & `pack` 上架 |
 | **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 4 / 4 | ✅ 已完成 | 80 单测 + `clippy` + `openidea-plugin build/check` 全绿（`548.9 KiB`）；真机/模拟器实测通过（Run 配置/ANSI 分级着色包名 Logcat/APK 安装） |
-| **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 0 / 5 | ⬜ 未开始 | 对齐 `docs/ui-prototype.html` |
+| **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 5 / 5 | ✅ 已完成 | 零打包 `web/logcat/` + 堆栈跳转 + AVD 一键启动 + 30k 行压测与全量门禁全绿 |
 | **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 0 / 3 | ⏸ 暂缓 | 按社区反馈排期 |
 
 ### 全量 Step 进度追踪表
@@ -50,11 +50,11 @@
 | **3.2** | M2 | 实时 ANSI 着色 Logcat（默认包名 PID / Start&Attach / Errors / Crash） | FR-07 / NFR-03 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
 | **3.3** | M2 | `.apk` 右键 `projectView.context` 直接安装 | FR-04 / NFR-01 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
 | **3.4** | M2 | M2 闭环验证、提示去重修复与 `v0.2.0` 发布准备 | FR-06 / FR-07 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
-| **4.1** | M3 | `web/logcat/` 零打包界面与 OpenIDEA Theme Tokens | FR-07 / NFR-02 | ⬜ 未开始 | — | — | — |
-| **4.2** | M3 | 环形缓冲、100ms 批量节流虚拟滚动与组合查询引擎 | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
-| **4.3** | M3 | WASM ↔ WebView 协议桥接与 Kotlin/Java 堆栈跳转源码 | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
-| **4.4** | M3 | AVD 模拟器列表与一键托管启动 | FR-08 / NFR-02 | ⬜ 未开始 | — | — | — |
-| **4.5** | M3 | 高频压测 30s 无掉帧验收与 `v0.3.0` 发布 | FR-07 / FR-08 | ⬜ 未开始 | — | — | — |
+| **4.1** | M3 | `web/logcat/` 零打包界面与 OpenIDEA Theme Tokens | FR-07 / NFR-02 | ✅ 已完成 | `11-28-m3-webview-logcat-and-emulator` | — | 2026-11-28 |
+| **4.2** | M3 | 环形缓冲、100ms 批量节流虚拟滚动与组合查询引擎 | FR-07 / NFR-03 | ✅ 已完成 | `11-28-m3-webview-logcat-and-emulator` | — | 2026-11-28 |
+| **4.3** | M3 | WASM ↔ WebView 协议桥接与 Kotlin/Java 堆栈跳转源码 | FR-07 / NFR-03 | ✅ 已完成 | `11-28-m3-webview-logcat-and-emulator` | — | 2026-11-28 |
+| **4.4** | M3 | AVD 模拟器列表与一键托管启动 | FR-08 / NFR-02 | ✅ 已完成 | `11-28-m3-webview-logcat-and-emulator` | — | 2026-11-28 |
+| **4.5** | M3 | 高频压测 30s 无掉帧验收与 `v0.3.0` 发布 | FR-07 / FR-08 | ✅ 已完成 | `11-28-m3-webview-logcat-and-emulator` | — | 2026-11-28 |
 | **5.1** | M4 | `VectorDrawable` XML 实时预览 & SVG 互转 | FR-09 | ⏸ 暂缓 | — | — | — |
 | **5.2** | M4 | `libs.versions.toml`（Version Catalog）跳转与提示 | FR-09 | ⏸ 暂缓 | — | — | — |
 | **5.3** | M4 | `strings.xml` 多语言表格编辑 | FR-09 | ⏸ 暂缓 | — | — | — |
@@ -230,27 +230,27 @@ flowchart LR
 
 > 目标：升级为对标 Android Studio 的持久 WebView 专业 Logcat，并补齐模拟器启动能力。开发前加载 `.trellis/spec/webview/index.md`。
 
-- [ ] **Step 4.1｜零打包 Vanilla WebView 界面与主题令牌适配**
+- [x] **Step 4.1｜零打包 Vanilla WebView 界面与主题令牌适配**
   - **覆盖**：FR-07（M3）、NFR-02
   - **文件**：`web/logcat/index.html`、`web/logcat/style.css`、`plugin.toml`
-  - **内容**：启用底部持久视图 `android.logcat`；搭建顶部工具栏 + `20px` 固定行高虚拟滚动容器；绑定 OpenIDEA CSS Design Tokens（亮/暗及第三方主题语义色）
+  - **内容**：启用底部持久视图 `android.logcat`；搭建顶部工具栏 + `24px` 固定行高虚拟滚动容器；绑定 OpenIDEA CSS Design Tokens（亮/暗及第三方主题语义色）
   - **验收**：零构建工具/零外部 CDN；亮暗主题切换对比度良好
-- [ ] **Step 4.2｜高吞吐流式解析、环形缓冲与组合查询引擎**
+- [x] **Step 4.2｜高吞吐流式解析、环形缓冲与组合查询引擎**
   - **覆盖**：FR-07（M3）、NFR-03
   - **文件**：`web/logcat/app.js`
   - **内容**：实现 `incompleteLineBuffer` 跨 chunk 断行拼接、`threadtime` 解析与堆栈续行继承（`isContinuation`）、`RingBuffer(10000)` + `100ms` 批量节流虚拟渲染、组合过滤语法（`tag:`/`-tag:`/`level:`/`pid:`/`/regex/`/AND 关键词）、暂停滚动/清屏/导出 `.log`（日志渲染仅用 `textContent`）
   - **验收**：连续 `> 1,000 行/秒` 高频输出 30s 稳态 60fps、无内存无限增长
-- [ ] **Step 4.3｜WASM ↔ WebView 消息桥接与堆栈源码跳转**
+- [x] **Step 4.3｜WASM ↔ WebView 消息桥接与堆栈源码跳转**
   - **覆盖**：FR-07（M3）、NFR-03
   - **文件**：`src/views/logcat_bridge.rs`、`src/project/mod.rs`、`web/logcat/app.js`
   - **内容**：对齐 `HostToWebMsg` / `WebToHostMsg` JSON 契约；实现 `jumpToSource` 源码定位算法（剥离 `$inner`/Lambda 后缀 → 探测各模块 `kotlin`/`java`/Flavor 源码集 → 打开文件定位行号）；确保切换设备/关面板销毁旧 `pty-spawn`
   - **验收**：Java/Kotlin 项目异常堆栈点击跳转准确率 100%，外部库源码给出友好提示，无僵尸进程
-- [ ] **Step 4.4｜模拟器 AVD 列表与一键启动（FR-08）**
+- [x] **Step 4.4｜模拟器 AVD 列表与一键启动（FR-08）**
   - **覆盖**：FR-08、NFR-02
   - **文件**：`src/runner/emulator.rs`、`src/views/device_tree.rs`、`plugin.toml`
   - **内容**：接入 `optional:process:emulator`，执行 `emulator -list-avds` 展示可用 AVD 并托管启动
   - **验收**：未安装或拒绝权限时优雅降级；启动后新模拟器出现在设备列表
-- [ ] **Step 4.5｜M3 压测门禁与 `v0.3.0` 发布**
+- [x] **Step 4.5｜M3 压测门禁与 `v0.3.0` 发布**
   - **门禁**：高频压测 30s 无掉帧 + 堆栈跳转回归 + 进程清理核查 + `cargo test` & `openidea-plugin check` 全绿
 
 ---

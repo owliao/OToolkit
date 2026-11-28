@@ -41,16 +41,33 @@
 
 ```typescript
 // WASM -> WebView (host::post_view_message)
+type LogcatDeviceOption = { serial: string; name: string; transport: string; online: boolean };
+
 type HostToWebMsg =
-  | { type: "context"; serial: string; model: string; packageName?: string; pid?: string; namespace?: string }
-  | { type: "clearConfirmed" }
-  | { type: "sourceResolved"; ok: boolean; message?: string };
+  | {
+      type: "context";
+      serial?: string;
+      model?: string;
+      packageName?: string;
+      pid?: string;
+      namespace?: string;
+      maxLines: number;
+      defaultLevel: "V" | "D" | "I" | "W" | "E";
+      devices: LogcatDeviceOption[];
+      statusMessage?: string;
+    }
+  | { type: "clearConfirmed"; serial: string }
+  | { type: "sourceResolved"; ok: boolean; message?: string; path?: string; line?: number }
+  | { type: "notice"; level: "info" | "warn" | "error"; message: string };
 
 // WebView -> WASM (window.openidea.postMessage)
 type WebToHostMsg =
   | { type: "ready" }
-  | { type: "refreshPid"; serial: string; packageName: string }
-  | { type: "clearDeviceLogcat"; serial: string }
+  | { type: "refreshContext" }
+  | { type: "switchDevice"; serial: string }
+  | { type: "refreshPid"; serial?: string; packageName?: string }
+  | { type: "startApp"; serial?: string; packageName?: string }
+  | { type: "clearDeviceLogcat"; serial?: string }
   | { type: "jumpToSource"; className: string; fileName: string; line: number };
 ```
 

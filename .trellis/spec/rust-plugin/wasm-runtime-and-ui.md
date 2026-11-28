@@ -58,8 +58,8 @@ WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗�
 ## 5. Gradle Build & Run 契约与并发防重入（`src/runner/gradle_run.rs`，M0 S-02/S-03 实测锁定）
 
 - **静态 Detector + 动态 RunConfigurations 双注册（CRITICAL）**：
-  - OpenIDEA 的动态 `RunConfigurations` 仅在用户打开顶部 Run 下拉框（`ops::run::configs`）时刷新缓存；从侧边栏或命令直接调用 `host::start_run` 若目标为动态 ID，在未打开过下拉框或插件 Reload 后会返回 `not found: no owned run configuration with this id`。
-  - **正确模式**：在 `plugin.toml` 中声明静态 `[[contributes.runDetectors]]`（`id = "android-gradle"`、`command = "gradle"`、`args = []`），命令/侧边栏一律调用 `host::start_run("android-gradle", &[variant_task], false)` 透传动态任务参数；同时保留 `RunConfigurations` 导出为顶部 Run 下拉框提供分变体入口。
+  - OpenIDEA v0.1.55 的动态 `RunConfigurations` 缓存（`self.shared.run_configurations`）在**插件 Reload / Disable→Enable / 任意权限变更确认**时会被 `clear_plugin` 清空，但宿主前端 `src/features/run/index.ts` 未监听 `pluginsChanged` 自动重新调用 `loadConfigs()`；因此在发生 Reload 或确认权限（例如首次同意 `scrcpy`/`emulator`）后直接点顶部 ▶ 运行动态配置，宿主 `run_detectors.rs:258` 会误报 `the plugin that detected this configuration is no longer enabled`，需在顶部 Run 栏右侧 **`⋮` → `Reload Run Configurations`**（`run.reloadConfigs`）刷新一次，或直接走侧边栏/静态 `android-gradle` Detector。
+  - **正确模式**：在 `plugin.toml` 中声明静态 `[[contributes.runDetectors]]`（`id = "android-gradle"`、`command = "gradle"`、`args = []`），命令/侧边栏一律调用 `host::start_run("android-gradle", &[variant_task], false)` 透传动态任务参数（宿主仅对 `host::start_run` 注入 `plugin.operation` 并派发 `run-exited` 事件，用户直接点顶部下拉框 ▶ 不会触发 `run-exited`）；同时顶部 `RunConfigurations` 对 Debug 变体使用 `:install<Variant>` 以便原生点击 ▶ 也能完成编译并装包，而完整「编译 → 冲突恢复装包 → 启动应用 → `host::reveal_view("android.logcat")` 自动唤起日志面板」闭环通过 `app.build-and-run` 实现。
   - **备选验证通道**：`host::open_terminal_session(key, title, &Command::new("gradle").arg(task))` + `Event::terminal_exited()` 在 M0 S-02/S-03 中同样实测通过，可作为 `android.gradleMode = "terminal"` 备选方案。
   - **禁止 `./gradlew` 直调**：OpenIDEA `Capability::from_str` 拒绝相对路径 `process:./gradlew`，故严禁尝试在 `PluginRunConfiguration.program` 中传 `./gradlew`。
 - **`pending_deploys` 并发防重入**：
