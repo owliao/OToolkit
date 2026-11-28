@@ -19,12 +19,27 @@ pub const MAX_RECENT_WIFI: usize = 8;
 pub const MAX_RECENT_DEEPLINKS: usize = 10;
 
 /// Effective plugin settings read from OpenIDEA (`settings.schema.json` + `.openidea/settings.toml`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginSettings {
     pub default_package_name: Option<String>,
     pub default_launch_activity: Option<String>,
+    pub gradle_mode: String,
+    pub logcat_default_level: String,
     pub screenshot_dir: String,
     pub scrcpy: ScrcpyOptions,
+}
+
+impl Default for PluginSettings {
+    fn default() -> Self {
+        Self {
+            default_package_name: None,
+            default_launch_activity: None,
+            gradle_mode: "gradle".to_owned(),
+            logcat_default_level: "D".to_owned(),
+            screenshot_dir: String::new(),
+            scrcpy: ScrcpyOptions::default(),
+        }
+    }
 }
 
 /// Normalizes a workspace root path for cross-platform key hashing (`\` -> `/`, no trailing `/`).
@@ -181,6 +196,16 @@ pub fn read_plugin_settings(stored_scrcpy: &ScrcpyOptions) -> PluginSettings {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
 
+    let gradle_mode = host::setting_string("android.gradleMode")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "auto" | "gradle" | "gradlew" | "terminal"))
+        .unwrap_or_else(|| "gradle".to_owned());
+
+    let logcat_default_level = host::setting_string("android.logcat.defaultLevel")
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| matches!(s.as_str(), "V" | "D" | "I" | "W" | "E"))
+        .unwrap_or_else(|| "D".to_owned());
+
     let screenshot_dir = host::setting_string("android.screenshotDir")
         .map(|s| s.trim().to_owned())
         .unwrap_or_default();
@@ -206,6 +231,8 @@ pub fn read_plugin_settings(stored_scrcpy: &ScrcpyOptions) -> PluginSettings {
     PluginSettings {
         default_package_name,
         default_launch_activity,
+        gradle_mode,
+        logcat_default_level,
         screenshot_dir,
         scrcpy: ScrcpyOptions {
             max_size,
@@ -310,6 +337,8 @@ mod tests {
         let mock = MockHost::install().with_capabilities(&["storage"]);
         mock.set_setting("android.defaultPackageName", r#""com.override.app""#);
         mock.set_setting("android.defaultLaunchActivity", r#"".MainActivity""#);
+        mock.set_setting("android.gradleMode", r#""terminal""#);
+        mock.set_setting("android.logcat.defaultLevel", r#""W""#);
         mock.set_setting("android.scrcpy.maxSize", "1440");
         mock.set_setting("android.scrcpy.bitRate", r#""12M""#);
         mock.set_setting("android.scrcpy.turnScreenOff", "true");
@@ -320,6 +349,8 @@ mod tests {
         let settings = read_plugin_settings(&ScrcpyOptions::default());
         assert_eq!(settings.default_package_name.as_deref(), Some("com.override.app"));
         assert_eq!(settings.default_launch_activity.as_deref(), Some(".MainActivity"));
+        assert_eq!(settings.gradle_mode, "terminal");
+        assert_eq!(settings.logcat_default_level, "W");
         assert_eq!(settings.screenshot_dir, ".android-shots");
         assert_eq!(settings.scrcpy.max_size, 1440);
         assert_eq!(settings.scrcpy.bit_rate, "12M");

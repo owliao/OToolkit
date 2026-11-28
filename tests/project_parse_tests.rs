@@ -247,3 +247,56 @@ fn parses_output_metadata_json_fixture() {
         Some("app-debug.apk")
     );
 }
+
+#[test]
+fn gradle_run_helpers_generate_configs_metadata_dirs_and_apk_ranking() {
+    use openidea_android_otoolkit::models::AndroidProject;
+    use openidea_android_otoolkit::runner::{
+        build_run_configurations, expected_metadata_rel_dir, parse_run_config_id,
+        rank_apk_candidates,
+    };
+
+    let gradle = parse_build_gradle(":app", "app", BUILD_KTS_FLAVORS).expect("flavors module");
+    let manifest = parse_android_manifest(MANIFEST_STANDARD).expect("manifest");
+    let module = assemble_android_module(gradle, Some(manifest));
+    let project = AndroidProject {
+        root_path: "/work/shop".into(),
+        modules: vec![module],
+        has_gradlew: true,
+    };
+
+    let configs = build_run_configurations(&project);
+    assert_eq!(configs.len(), 12);
+    assert_eq!(configs.len(), project.modules[0].variants.len());
+    assert!(configs.iter().all(|c| c.program == "gradle"));
+    assert!(
+        configs
+            .iter()
+            .any(|c| c.name == "Android: app (freeStagingDebug)"
+                && c.args == vec![":app:assembleFreeStagingDebug"]
+                && parse_run_config_id(&c.id) == Some((":app", "freeStagingDebug")))
+    );
+
+    let free_staging_debug = project.modules[0]
+        .variants
+        .iter()
+        .find(|v| v.name == "freeStagingDebug")
+        .expect("freeStagingDebug variant");
+    assert_eq!(
+        expected_metadata_rel_dir("app", free_staging_debug),
+        "app/build/outputs/apk/freeStaging/debug"
+    );
+
+    let ranked = rank_apk_candidates(
+        &[
+            "app/build/outputs/apk/androidTest/freeStaging/debug/app-androidTest.apk".into(),
+            "app/build/outputs/apk/freeStaging/release/app-freeStaging-release-unsigned.apk".into(),
+            "app/build/outputs/apk/freeStaging/debug/app-freeStaging-debug.apk".into(),
+        ],
+        free_staging_debug,
+    );
+    assert_eq!(
+        ranked,
+        vec!["app/build/outputs/apk/freeStaging/debug/app-freeStaging-debug.apk"]
+    );
+}

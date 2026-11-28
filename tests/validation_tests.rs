@@ -1,7 +1,7 @@
 use openidea_android_otoolkit::error::OToolkitError;
 use openidea_android_otoolkit::validation::{
-    shell_escape_posix, validate_activity_name, validate_deep_link, validate_package_name,
-    validate_pairing_code, validate_permission_name, validate_relative_dir,
+    shell_escape_posix, validate_activity_name, validate_apk_path, validate_deep_link,
+    validate_package_name, validate_pairing_code, validate_permission_name, validate_relative_dir,
     validate_scrcpy_bit_rate, validate_serial, validate_wifi_endpoint,
 };
 
@@ -216,5 +216,17 @@ fn validate_activity_permission_bitrate_and_relative_dir() {
     );
     for bad in ["", "/abs/path", "../escape", "a/../b", "C:/shots"] {
         assert!(validate_relative_dir(bad).is_err(), "expected '{bad}' rejected");
+    }
+
+    assert_eq!(
+        validate_apk_path("/tmp/app-debug.apk").unwrap(),
+        "/tmp/app-debug.apk"
+    );
+    assert_eq!(
+        validate_apk_path("app/build/outputs/apk/debug/App-Debug.APK").unwrap(),
+        "app/build/outputs/apk/debug/App-Debug.APK"
+    );
+    for bad in ["", "-r.apk", "/tmp/file.zip", "/tmp/a\nb.apk"] {
+        assert!(validate_apk_path(bad).is_err(), "expected apk '{bad}' rejected");
     }
 }

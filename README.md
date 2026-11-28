@@ -3,12 +3,22 @@
 All-in-one Android device debugging & workflow plugin for **OpenIDEA** — bringing Device Center, ADB Wi-Fi, ADB Idea actions, binary-safe screenshots, native Logcat, and Scrcpy screen mirroring directly into your IDE without switching windows.
 
 - **Plugin ID**: `owliao.android-otoolkit`
-- **Version**: `0.1.0` (M1 MVP)
+- **Version**: `0.2.0` (M2 Dev-Loop Release)
 - **Target Runtime**: OpenIDEA `^1.4` (`wasm32-wasip2`, zero-blocking UI)
 
 ---
 
-## Features (`v0.1.0`)
+## Features (`v0.2.0`)
+
+- **🔨 Lightweight Gradle Build & Run (M2)**
+  - Static Groovy & Kotlin DSL parsing (`settings.gradle(.kts)`, `build.gradle(.kts)`, multi-dimension `flavorDimensions`, `AndroidManifest.xml`) registers native OpenIDEA **Run Configurations** (`Android: app (debug)`, `Android: app (freeDebug)`, etc.) alongside the 1-click **`Android: Build, Install & Run (Gradle)`** action.
+  - Chained `run-exited` / `terminal-exited` deploy pipeline with per-module `pending_deploys` deduplication (re-triggering ignores stale builds; failed builds abort before install).
+  - 4-tier APK locator (`custom_apk_path` override → AGP `output-metadata.json` → filtered fallback scan excluding `androidTest`/`-unsigned.apk` → interactive picker).
+  - Automatic `adb install -r -t` inside `host::begin_task` (60s budget) with one-click recovery for **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`** (uninstall & reinstall) and **`INSTALL_FAILED_VERSION_DOWNGRADE`** (`-d` or uninstall & reinstall), followed by automatic launch (`am start` + `monkey` fallback).
+- **📦 Right-Click `.apk` Installation (M2)**
+  - Right-click any `.apk` in the Project View (**`Android: Install APK on Device`**) — or invoke from Command Palette with the native file picker — to install directly onto the active device with full conflict recovery.
+- **🪵 Native `ProcessLog` Real-Time Logcat (M2)**
+  - Zero-blocking OpenIDEA `ProcessLog` tabs (`adb logcat -v threadtime -T 200`) with 4 presets: **App Only** (`pidof -s <pkg>`, automatic fallback to All when stopped), **All** (honoring `android.logcat.defaultLevel`), **Errors Only (`*:E`)**, and **Crash Buffer (`-b crash`)**, plus live tab toggles and zero zombie `adb` processes.
 
 - **📱 Zero-Blocking Device Center (`android.devices`)**
   - Lists connected **USB**, **Wi-Fi**, and **Emulator** devices with model, Android version, transport badge, and authorization status.
@@ -48,7 +58,7 @@ Android OToolkit strictly follows the **principle of least privilege** and never
 | `storage` | Required | Persist active device, per-project target overrides, and Wi-Fi / Deep Link LRU history |
 | `process:adb` | Required | Device discovery, Wi-Fi ADB, ADB Idea app actions, shell, screenshot, and Logcat |
 | `process:scrcpy` | Optional | Launch Scrcpy screen mirroring in a managed Terminal tab |
-| `process:gradle` | Optional | Reserved for M2 lightweight Gradle Build & Run |
+| `process:gradle` | Optional | Lightweight Gradle Build & Run (`Android: Build, Install & Run` and top-bar Run Configurations) |
 | `process:emulator` | Optional | Reserved for M3 AVD Emulator launch |
 | `project.write` | Optional | Save screenshots into a custom project-relative `android.screenshotDir` (defaults to plugin private directory without requiring `project.write`) |
 
@@ -63,6 +73,8 @@ Android OToolkit strictly follows the **principle of least privilege** and never
 | `devices.select` | Android: Select Active Device |
 | `wifi.connect-usb` | Android: Connect Device via Wi-Fi (USB to TCP/IP) |
 | `wifi.pair` | Android: Pair Device via Wi-Fi (Android 11+) |
+| `app.build-and-run` | Android: Build, Install & Run (Gradle) |
+| `apk.install` | Android: Install APK on Device |
 | `app.start` | Android: ADB Start App |
 | `app.restart` | Android: ADB Restart App |
 | `app.clear-and-restart` | Android: ADB Clear Data & Restart |

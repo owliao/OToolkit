@@ -10,22 +10,28 @@ pub mod views;
 use std::collections::{HashMap, HashSet};
 
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Context, Error, Invocation, NotificationLevel, PickItem, Plugin, host, register_plugin};
+use openidea_plugin::{
+    Context, Error, Event, FileDialog, FileFilter, Invocation, NotificationLevel, PickItem, Plugin,
+    PluginRunConfiguration, RunConfigurations, host, register_plugin,
+};
 
 use crate::adb::actions;
 use crate::adb::devices;
 use crate::error::{OToolkitError, RecoveryAction, sdk_path_hint};
 use crate::models::{
-    AndroidProject, AppTargetOverride, Device, DeviceState, DeviceTransport, PendingDeployPipeline,
-    PersistedState,
+    AndroidModule, AndroidProject, AppTargetOverride, BuildVariant, Device, DeviceState,
+    DeviceTransport, PendingDeployPipeline, PersistedState,
 };
 use crate::project::normalize_activity_name;
-use crate::runner::scrcpy;
-use crate::validation::{validate_activity_name, validate_deep_link, validate_package_name, validate_serial};
+use crate::runner::{gradle_run, scrcpy};
+use crate::validation::{
+    validate_activity_name, validate_apk_path, validate_deep_link, validate_package_name,
+    validate_serial,
+};
 use crate::views::{
     AppActionKind, BTN_LOGCAT, BTN_QUICK_MENU, BTN_REFRESH, BTN_WIFI, DeviceActionKind,
-    DeviceTreeSnapshot, ResolvedAppSummary, SECTION_APP, SECTION_DEVICES, SECTION_RECENT,
-    TreeAction, device_key, parse_tree_key, render_device_tree,
+    DeviceTreeSnapshot, LogcatPreset, ResolvedAppSummary, SECTION_APP, SECTION_DEVICES,
+    SECTION_RECENT, TreeAction, device_key, logcat_bridge, parse_tree_key, render_device_tree,
 };
 
 /// Tool window view ID declared in `plugin.toml`.
@@ -69,8 +75,7 @@ pub struct AndroidOToolkit {
     cached_devices: Vec<Device>,
     expanded_nodes: HashSet<String>,
     state: PersistedState,
-    // Reserved for Phase 3 (M2) Gradle Build & Run deploy pipeline deduplication.
-    #[allow(dead_code)]
+    // Keyed by module_gradle_path (e.g. ":app") to deduplicate concurrent Gradle builds.
     pending_deploys: HashMap<String, PendingDeployPipeline>,
 }
 
@@ -563,6 +568,10 @@ impl AndroidOToolkit {
 
         let title = format!("ADB Idea · Device: {dev_hint} · App: {pkg_hint}");
         let items = [
+            PickItem::new("app.build-and-run", "🔨 Build, Install & Run (Gradle)")
+                .description("Assemble APK, adb install -r -t & launch"),
+            PickItem::new("apk.install", "📦 Install APK on Device…")
+                .description("Pick & install a local .apk file"),
             PickItem::new("app.start", "▶ Start App").description(&pkg_hint),
             PickItem::new("app.restart", "🔄 Restart App").description("Force stop & start"),
             PickItem::new("app.clear-and-restart", "🧹 Clear Data & Restart")
@@ -598,7 +607,135 @@ impl AndroidOToolkit {
         let Some(chosen) = host::pick(&title, &items)? else {
             return Err(Error::Cancelled);
         };
-        self.dispatch_command(&chosen, ctx)
+        self.dispatch_command(&chosen, ctx, None)
+    }
+
+    fn resolve_selected_module_variant(
+        &self,
+        explicit: Option<(&str, &str)>,
+    ) -> Option<(AndroidModule, BuildVariant)> {
+        let proj = self.cached_project.as_ref()?;
+        let override_cfg = self.state.target_override.as_ref();
+
+        let (want_mod, want_var) = match explicit {
+            Some((m, v)) => (Some(m), Some(v)),
+            None => (
+                override_cfg.and_then(|o| o.module_path.as_deref()),
+                override_cfg.and_then(|o| o.variant_name.as_deref()),
+            ),
+        };
+
+        let module = if let Some(mod_path) = want_mod {
+            proj.modules
+                .iter()
+                .find(|m| m.gradle_path == mod_path)
+                .or_else(|| proj.modules.first())?
+        } else {
+            proj.modules.first()?
+        };
+
+        let variant = if let Some(var_name) = want_var {
+            module
+                .variants
+                .iter()
+                .find(|v| v.name == var_name)
+                .or_else(|| module.variants.first())?
+        } else {
+            module
+                .variants
+                .iter()
+                .find(|v| v.build_type == "debug")
+                .or_else(|| module.variants.first())?
+        };
+
+        Some((module.clone(), variant.clone()))
+    }
+
+    fn cmd_build_and_run(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
+        self.ensure_loaded(ctx);
+        let dev = self.resolve_active_device(ctx)?;
+
+        if self.cached_project.is_none()
+            && let Some(proj) = ctx
+                .and_then(Invocation::project)
+                .or_else(host::invoking_project)
+        {
+            self.cached_project = project::scan_workspace_project(&proj);
+        }
+
+        let (module, variant) = self
+            .resolve_selected_module_variant(None)
+            .ok_or_else(|| {
+                Error::Failed(
+                    "No Android Application module detected in this workspace. Open an Android Gradle project first."
+                        .into(),
+                )
+            })?;
+
+        let settings = state::read_plugin_settings(&self.state.scrcpy_options);
+        let launcher_activity = self
+            .resolve_target_app()
+            .and_then(|t| t.launcher_activity)
+            .or_else(|| module.launcher_activity.clone());
+
+        let pipeline = gradle_run::start_build_pipeline(
+            &module,
+            &variant,
+            &dev,
+            launcher_activity,
+            &settings.gradle_mode,
+        )?;
+        let msg = format!(
+            "Building {} ({}) for {} (run_id={})",
+            module.gradle_path,
+            variant.name,
+            dev.display_name(),
+            pipeline.run_id
+        );
+        // Keyed by module_gradle_path: supersedes any older in-flight build for this module.
+        self.pending_deploys
+            .insert(pipeline.module_gradle_path.clone(), pipeline);
+        self.last_status = msg.clone();
+        host::refresh_view(VIEW_DEVICES);
+        Ok(msg)
+    }
+
+    fn cmd_install_apk(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<String, Error> {
+        self.ensure_loaded(Some(ctx));
+        let apk_path = match extract_apk_from_invocation(ctx, arg) {
+            Some(path) => path,
+            None => {
+                let dialog = FileDialog {
+                    save: false,
+                    name: None,
+                    filters: vec![FileFilter {
+                        name: "Android APK".into(),
+                        extensions: vec!["apk".into()],
+                    }],
+                };
+                match host::pick_file("Select Android APK to Install", &dialog)? {
+                    Some(picked) => picked,
+                    None => return Err(Error::Cancelled),
+                }
+            }
+        };
+        let valid_apk = validate_apk_path(&apk_path)
+            .map_err(Error::from)?
+            .to_owned();
+
+        let dev = self.resolve_active_device(Some(ctx))?;
+        let known_pkg = self.resolve_target_app().map(|t| t.application_id);
+        let res =
+            actions::install_apk_with_recovery(&dev.serial, &valid_apk, known_pkg.as_deref())?;
+
+        host::notify(NotificationLevel::Info, "Android OToolkit: Install APK", &res.message);
+        self.last_status = res.message.clone();
+        host::refresh_view(VIEW_DEVICES);
+        Ok(res.message)
     }
 
     fn cmd_app_start(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
@@ -949,8 +1086,8 @@ impl AndroidOToolkit {
                 Ok(msg)
             }
             Err(err) => {
-                // Graceful degradation for optional scrcpy capability/binary.
-                let body = format!("{err}\n{}", sdk_path_hint("scrcpy"));
+                // Graceful degradation for optional scrcpy capability/binary (no duplicate hint).
+                let body = format_error_with_hint(&err, "scrcpy");
                 host::notify(NotificationLevel::Warning, "Android OToolkit: Scrcpy Unavailable", &body);
                 self.last_status = "Scrcpy unavailable".into();
                 host::refresh_view(VIEW_DEVICES);
@@ -959,49 +1096,72 @@ impl AndroidOToolkit {
         }
     }
 
-    fn cmd_open_logcat(
+    fn cmd_open_logcat_preset(
         &mut self,
         explicit_serial: Option<&str>,
-        filter_current_app: bool,
+        preset: LogcatPreset,
         ctx: Option<&Invocation>,
     ) -> Result<String, Error> {
         let dev = match explicit_serial {
             Some(s) => self.resolve_device_by_serial(s, ctx)?,
             None => self.resolve_active_device(ctx)?,
         };
-        let pkg = if filter_current_app {
-            self.resolve_target_app().map(|t| t.application_id)
-        } else {
-            None
-        };
-        let msg = actions::open_process_logcat(&dev, pkg.as_deref()).map_err(Error::from)?;
+        let settings = state::read_plugin_settings(&self.state.scrcpy_options);
+        let pkg = self.resolve_target_app().map(|t| t.application_id);
+        let msg = logcat_bridge::open_logcat_preset(
+            &dev,
+            preset,
+            pkg.as_deref(),
+            &settings.logcat_default_level,
+        )
+        .map_err(Error::from)?;
+        self.last_status = msg.clone();
+        host::refresh_view(VIEW_DEVICES);
+        Ok(msg)
+    }
+
+    fn cmd_open_logcat_interactive(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
+        let dev = self.resolve_active_device(ctx)?;
+        let settings = state::read_plugin_settings(&self.state.scrcpy_options);
+        let pkg = self.resolve_target_app().map(|t| t.application_id);
+        let msg = logcat_bridge::open_logcat_interactive(
+            &dev,
+            pkg.as_deref(),
+            &settings.logcat_default_level,
+        )?;
         self.last_status = msg.clone();
         host::refresh_view(VIEW_DEVICES);
         Ok(msg)
     }
 
     fn handle_env_warning_click(&mut self, ctx: Option<&Invocation>) -> Result<(), Error> {
-        let guide = self
-            .env_error
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| sdk_path_hint("adb"));
+        let body = match &self.env_error {
+            Some(err) => format_error_with_hint(err, "adb"),
+            None => sdk_path_hint("adb"),
+        };
         host::notify(
             NotificationLevel::Warning,
             "Android OToolkit: ADB Environment Setup",
-            &format!("{guide}\n\n{}", sdk_path_hint("adb")),
+            &body,
         );
         let _ = self.refresh_devices(ctx);
         Ok(())
     }
 
-    fn dispatch_command(&mut self, id: &str, ctx: &Invocation) -> Result<String, Error> {
+    fn dispatch_command(
+        &mut self,
+        id: &str,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<String, Error> {
         match id {
             "adb.quick-menu" => self.cmd_quick_menu(ctx),
             "devices.refresh" => self.refresh_devices(Some(ctx)),
             "devices.select" => self.cmd_select_device(Some(ctx)),
             "wifi.connect-usb" => self.cmd_wifi_connect_usb(None, Some(ctx)),
             "wifi.pair" => self.cmd_wifi_pair(Some(ctx)),
+            "app.build-and-run" => self.cmd_build_and_run(Some(ctx)),
+            "apk.install" => self.cmd_install_apk(ctx, arg),
             "app.start" => self.cmd_app_start(Some(ctx)),
             "app.restart" => self.cmd_app_restart(Some(ctx)),
             "app.clear-and-restart" => self.cmd_app_clear_and_restart(Some(ctx)),
@@ -1013,12 +1173,90 @@ impl AndroidOToolkit {
             "app.configure-target" => self.cmd_configure_target(Some(ctx)),
             "device.layout-bounds" => self.cmd_toggle_layout_bounds(Some(ctx)),
             "device.scrcpy" => self.cmd_launch_scrcpy(None, Some(ctx)),
-            "device.logcat" => self.cmd_open_logcat(None, false, Some(ctx)),
+            "device.logcat" => self.cmd_open_logcat_interactive(Some(ctx)),
             "device.shell" => self.cmd_open_shell(None, Some(ctx)),
             "device.screenshot" => self.cmd_take_screenshot(None, Some(ctx)),
             _ => Err(Error::NotFound(format!("Unknown command: {id}"))),
         }
     }
+
+    fn execute_deploy_pipeline(
+        &mut self,
+        pipeline: PendingDeployPipeline,
+        ctx: &Invocation,
+    ) {
+        let Some(project) = ctx.project().or_else(host::invoking_project) else {
+            host::notify(
+                NotificationLevel::Error,
+                "Android OToolkit: Deploy Failed",
+                "No open project available to locate the built APK.",
+            );
+            return;
+        };
+
+        match gradle_run::deploy_built_apk(
+            &project,
+            &pipeline,
+            self.state.target_override.as_ref(),
+        ) {
+            Ok(summary) => {
+                self.last_status = summary;
+            }
+            Err(Error::Cancelled) => {
+                self.last_status = "APK deployment cancelled".into();
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                self.last_status = "Deploy failed".into();
+                host::notify(
+                    NotificationLevel::Error,
+                    "Android OToolkit: Deploy Failed",
+                    &msg,
+                );
+            }
+        }
+        host::refresh_view(VIEW_DEVICES);
+    }
+}
+
+/// Formats an [`OToolkitError`] with executable setup guidance without repeating the hint
+/// when [`OToolkitError::BinaryNotFound`] already embeds it.
+pub fn format_error_with_hint(err: &OToolkitError, program: &str) -> String {
+    match err {
+        OToolkitError::BinaryNotFound { .. } => err.to_string(),
+        other => format!("{other}\n{}", sdk_path_hint(program)),
+    }
+}
+
+fn extract_apk_from_invocation(ctx: &Invocation, arg: Option<&str>) -> Option<String> {
+    for path in ctx.selected_paths() {
+        let trimmed = path.trim();
+        if trimmed.to_ascii_lowercase().ends_with(".apk") {
+            return Some(trimmed.to_owned());
+        }
+    }
+    if let Some(raw) = arg.map(str::trim).filter(|s| !s.is_empty()) {
+        if raw.to_ascii_lowercase().ends_with(".apk") {
+            return Some(raw.to_owned());
+        }
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
+            if let Some(p) = val.get("path").and_then(|v| v.as_str())
+                && p.trim().to_ascii_lowercase().ends_with(".apk")
+            {
+                return Some(p.trim().to_owned());
+            }
+            if let Some(arr) = val.get("paths").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(p) = item.as_str()
+                        && p.trim().to_ascii_lowercase().ends_with(".apk")
+                    {
+                        return Some(p.trim().to_owned());
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 impl Plugin for AndroidOToolkit {
@@ -1036,9 +1274,110 @@ impl Plugin for AndroidOToolkit {
         &mut self,
         id: &str,
         ctx: &Invocation,
-        _arg: Option<&str>,
+        arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
-        self.dispatch_command(id, ctx).map(Some)
+        self.dispatch_command(id, ctx, arg).map(Some)
+    }
+
+    fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        self.ensure_loaded(Some(ctx));
+        for event in events {
+            let completion = if let Some(exited) = event.run_exited() {
+                Some((exited.id, Some(exited.config), exited.status, exited.killed))
+            } else if let Some(term) = event.terminal_exited() {
+                Some((term.id, None, term.status, term.closed))
+            } else {
+                None
+            };
+
+            let Some((op_id, config_id, status, aborted)) = completion else {
+                continue;
+            };
+
+            // 1. Check explicit pending_deploys entry matching op_id (deduplicates stale re-triggers).
+            let matched_module = self
+                .pending_deploys
+                .iter()
+                .find(|(_, p)| p.run_id == op_id)
+                .map(|(k, _)| k.clone());
+
+            if let Some(module_key) = matched_module {
+                let Some(pipeline) = self.pending_deploys.remove(&module_key) else {
+                    continue;
+                };
+                if aborted || status != Some(0) {
+                    let msg = format!(
+                        "Gradle build {} for {} (status={status:?})",
+                        if aborted { "cancelled" } else { "failed" },
+                        pipeline.variant.assemble_task
+                    );
+                    self.last_status = msg.clone();
+                    host::notify(NotificationLevel::Warning, "Android OToolkit: Build Stopped", &msg);
+                    host::refresh_view(VIEW_DEVICES);
+                    continue;
+                }
+                self.execute_deploy_pipeline(pipeline, ctx);
+                continue;
+            }
+
+            // 2. Support direct execution from top-bar dynamic RunConfigurations (android-run::...).
+            let Some(cfg_id) = config_id else {
+                continue;
+            };
+            let Some((module_path, variant_name)) = gradle_run::parse_run_config_id(&cfg_id) else {
+                continue;
+            };
+            // If a newer explicit build owns this module, ignore this stale completion.
+            if self.pending_deploys.contains_key(module_path) {
+                continue;
+            }
+            if aborted || status != Some(0) {
+                let msg = format!(
+                    "Gradle build {} for {module_path} ({variant_name}) (status={status:?})",
+                    if aborted { "cancelled" } else { "failed" }
+                );
+                self.last_status = msg.clone();
+                host::notify(NotificationLevel::Warning, "Android OToolkit: Build Stopped", &msg);
+                host::refresh_view(VIEW_DEVICES);
+                continue;
+            }
+
+            let Some((module, variant)) =
+                self.resolve_selected_module_variant(Some((module_path, variant_name)))
+            else {
+                continue;
+            };
+            let Ok(device) = self.resolve_active_device(Some(ctx)) else {
+                continue;
+            };
+            let pipeline = PendingDeployPipeline {
+                run_id: op_id,
+                module_gradle_path: module.gradle_path,
+                module_dir_rel: module.dir_rel,
+                variant,
+                device_serial: device.serial,
+                launcher_activity: module.launcher_activity,
+                auto_open_logcat: false,
+            };
+            self.execute_deploy_pipeline(pipeline, ctx);
+        }
+    }
+}
+
+impl RunConfigurations for AndroidOToolkit {
+    fn configurations(&mut self, project_root: &str) -> Vec<PluginRunConfiguration> {
+        let norm_root = state::normalize_project_root(project_root);
+        if (self.cached_project.is_none()
+            || self.cached_project_root.as_deref() != Some(&norm_root))
+            && let Some(proj) = host::project_of(project_root).or_else(host::invoking_project)
+        {
+            self.cached_project_root = Some(norm_root);
+            self.cached_project = project::scan_workspace_project(&proj);
+        }
+        self.cached_project
+            .as_ref()
+            .map(gradle_run::build_run_configurations)
+            .unwrap_or_default()
     }
 }
 
@@ -1095,7 +1434,7 @@ impl Views for AndroidOToolkit {
                     let _ = self.cmd_quick_menu(ctx)?;
                 }
                 BTN_LOGCAT => {
-                    let _ = self.cmd_open_logcat(None, false, Some(ctx))?;
+                    let _ = self.cmd_open_logcat_interactive(Some(ctx))?;
                 }
                 _ => {}
             },
@@ -1125,10 +1464,18 @@ impl Views for AndroidOToolkit {
                             let _ = self.cmd_launch_scrcpy(Some(&serial), Some(ctx))?;
                         }
                         DeviceActionKind::LogcatApp => {
-                            let _ = self.cmd_open_logcat(Some(&serial), true, Some(ctx))?;
+                            let _ = self.cmd_open_logcat_preset(
+                                Some(&serial),
+                                LogcatPreset::AppOnly,
+                                Some(ctx),
+                            )?;
                         }
                         DeviceActionKind::LogcatAll => {
-                            let _ = self.cmd_open_logcat(Some(&serial), false, Some(ctx))?;
+                            let _ = self.cmd_open_logcat_preset(
+                                Some(&serial),
+                                LogcatPreset::All,
+                                Some(ctx),
+                            )?;
                         }
                         DeviceActionKind::Shell => {
                             let _ = self.cmd_open_shell(Some(&serial), Some(ctx))?;
@@ -1158,6 +1505,9 @@ impl Views for AndroidOToolkit {
                     TreeAction::AppAction(app_act) => match app_act {
                         AppActionKind::SwitchTarget => {
                             let _ = self.cmd_configure_target(Some(ctx))?;
+                        }
+                        AppActionKind::BuildRun => {
+                            let _ = self.cmd_build_and_run(Some(ctx))?;
                         }
                         AppActionKind::Start => {
                             let _ = self.cmd_app_start(Some(ctx))?;
@@ -1204,7 +1554,7 @@ impl Views for AndroidOToolkit {
     }
 }
 
-register_plugin!(AndroidOToolkit, views);
+register_plugin!(AndroidOToolkit, views, run_configurations);
 
 #[cfg(test)]
 mod tests {
@@ -1462,5 +1812,217 @@ mod tests {
                 .iter()
                 .any(|r| r.args == ["disconnect", "192.168.1.23:5555"])
         );
+    }
+
+    #[test]
+    fn format_error_with_hint_avoids_duplicating_binary_not_found_hint() {
+        let hint = sdk_path_hint("scrcpy");
+        let err = OToolkitError::BinaryNotFound {
+            program: "scrcpy",
+            hint: hint.clone(),
+        };
+        let formatted = format_error_with_hint(&err, "scrcpy");
+        assert_eq!(formatted.matches(&hint).count(), 1);
+
+        let denied = OToolkitError::CapabilityDenied {
+            capability: "process:scrcpy".into(),
+        };
+        let formatted_denied = format_error_with_hint(&denied, "scrcpy");
+        assert_eq!(formatted_denied.matches(&hint).count(), 1);
+    }
+
+    #[test]
+    fn gradle_run_deduplicates_stale_run_ids_aborts_on_failure_and_deploys_on_success() {
+        let mock = MockHost::install().with_capabilities(&[
+            "project.read",
+            "storage",
+            "process:adb",
+            "process:gradle",
+        ]);
+        mock.set_project_root(Some("/work/shop"));
+        mock.add_file("settings.gradle.kts", r#"include(":app")"#);
+        mock.add_file(
+            "app/build.gradle.kts",
+            r#"
+            plugins { id("com.android.application") }
+            android {
+                namespace = "com.example.shop"
+                defaultConfig { applicationId = "com.example.shop" }
+                buildTypes { getByName("debug") { applicationIdSuffix = ".debug" } }
+            }
+            "#,
+        );
+        mock.add_file(
+            "app/src/main/AndroidManifest.xml",
+            r#"
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                <application>
+                    <activity android:name=".MainActivity">
+                        <intent-filter>
+                            <action android:name="android.intent.action.MAIN" />
+                            <category android:name="android.intent.category.LAUNCHER" />
+                        </intent-filter>
+                    </activity>
+                </application>
+            </manifest>
+            "#,
+        );
+        mock.add_file(
+            "app/build/outputs/apk/debug/output-metadata.json",
+            r#"{"version":3,"elements":[{"outputFile":"app-debug.apk"}]}"#,
+        );
+        mock.add_file("app/build/outputs/apk/debug/app-debug.apk", "apk");
+        mock.set_run_configurations(vec![PluginRunConfiguration {
+            id: gradle_run::RUN_DETECTOR_GRADLE_ID.into(),
+            name: "Android Gradle".into(),
+            program: "gradle".into(),
+            args: vec![],
+            cwd: None,
+            test: false,
+            framework: None,
+        }]);
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\nemulator-5554 device model:Pixel_API_37\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            if args.iter().any(|a| a == "install") {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "Performing Streamed Install\nSuccess\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "Starting: Intent\n".into(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        // Dynamic RunConfigurations exposes debug + release variants.
+        let configs = plugin.configurations("/work/shop");
+        assert!(configs.iter().any(|c| c.name == "Android: app (debug)"));
+
+        // Trigger build #1 then immediately supersede with build #2.
+        plugin
+            .run_command("app.build-and-run", &inv, None)
+            .expect("build #1");
+        plugin
+            .run_command("app.build-and-run", &inv, None)
+            .expect("build #2");
+        let runs = mock.configuration_runs();
+        assert_eq!(runs.len(), 2);
+        let stale_id = runs[0].0.clone();
+        let active_id = runs[1].0.clone();
+
+        // Stale run_id exiting 0 must be silently ignored (zero adb install calls).
+        let stale_event = Event::Other {
+            kind: "run-exited".into(),
+            data: serde_json::json!({
+                "id": stale_id,
+                "config": gradle_run::RUN_DETECTOR_GRADLE_ID,
+                "status": 0,
+                "killed": false
+            })
+            .to_string(),
+        };
+        plugin.handle_events(&[stale_event], &inv);
+        assert!(
+            !mock
+                .process_runs()
+                .iter()
+                .any(|r| r.args.iter().any(|a| a == "install"))
+        );
+
+        // Active run_id exiting 0 chains install -r -t + am start!
+        let active_event = Event::Other {
+            kind: "run-exited".into(),
+            data: serde_json::json!({
+                "id": active_id,
+                "config": gradle_run::RUN_DETECTOR_GRADLE_ID,
+                "status": 0,
+                "killed": false
+            })
+            .to_string(),
+        };
+        plugin.handle_events(&[active_event], &inv);
+        assert!(
+            mock.process_runs()
+                .iter()
+                .any(|r| r.args.iter().any(|a| a == "install"))
+        );
+        assert!(
+            mock.process_runs()
+                .iter()
+                .any(|r| r.args.iter().any(|a| a == "start"))
+        );
+
+        // Failed build from top-bar dynamic config aborts before install.
+        let prev_installs = mock
+            .process_runs()
+            .iter()
+            .filter(|r| r.args.iter().any(|a| a == "install"))
+            .count();
+        let failed_event = Event::Other {
+            kind: "run-exited".into(),
+            data: serde_json::json!({
+                "id": "run-fail-99",
+                "config": gradle_run::encode_run_config_id(":app", "debug"),
+                "status": 1,
+                "killed": false
+            })
+            .to_string(),
+        };
+        plugin.handle_events(&[failed_event], &inv);
+        let after_installs = mock
+            .process_runs()
+            .iter()
+            .filter(|r| r.args.iter().any(|a| a == "install"))
+            .count();
+        assert_eq!(prev_installs, after_installs);
+    }
+
+    #[test]
+    fn apk_install_command_uses_selected_paths_from_project_view() {
+        let mock = MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.select_paths(&["/work/demo/app-release.apk"]);
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\n3A121FDH300012 device model:Pixel_8\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "Success\n".into(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+        let msg = plugin
+            .run_command("apk.install", &inv, None)
+            .expect("apk.install")
+            .expect("some");
+        assert!(msg.contains("app-release.apk"));
+        assert!(mock.process_runs().iter().any(|r| {
+            r.args == ["-s", "3A121FDH300012", "install", "-r", "-t", "/work/demo/app-release.apk"]
+        }));
     }
 }

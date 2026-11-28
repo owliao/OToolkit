@@ -71,6 +71,7 @@ impl DeviceActionKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppActionKind {
     SwitchTarget,
+    BuildRun,
     Start,
     Restart,
     ClearRestart,
@@ -86,6 +87,7 @@ impl AppActionKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::SwitchTarget => "switch_target",
+            Self::BuildRun => "build_run",
             Self::Start => "start",
             Self::Restart => "restart",
             Self::ClearRestart => "clear_restart",
@@ -101,6 +103,7 @@ impl AppActionKind {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "switch_target" => Some(Self::SwitchTarget),
+            "build_run" => Some(Self::BuildRun),
             "start" => Some(Self::Start),
             "restart" => Some(Self::Restart),
             "clear_restart" => Some(Self::ClearRestart),
@@ -472,6 +475,13 @@ fn push_app_subtree(items: &mut Vec<TreeItem>, app_summary: Option<&ResolvedAppS
         TreeItem::new(
             &app_action_key(AppActionKind::SwitchTarget),
             "⚙ Switch Module / Variant / Override Package…",
+        )
+        .parent(SECTION_APP),
+    );
+    items.push(
+        TreeItem::new(
+            &app_action_key(AppActionKind::BuildRun),
+            "🔨 Build, Install & Run (Gradle)",
         )
         .parent(SECTION_APP),
     );

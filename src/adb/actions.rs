@@ -1,15 +1,14 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use openidea_plugin::details::ProcessLog;
-use openidea_plugin::{Error, NotificationLevel, PickItem, host};
+use openidea_plugin::{Error, PickItem, host};
 
 use crate::adb::{run_adb_for_device, run_adb_for_device_raw};
 use crate::error::{AdbErrorContext, OToolkitError, RecoveryAction, diagnose_adb_output, diagnose_host_error};
 use crate::models::Device;
 use crate::validation::{
-    shell_escape_posix, validate_activity_name, validate_deep_link, validate_package_name,
-    validate_permission_name, validate_relative_dir, validate_serial,
+    shell_escape_posix, validate_activity_name, validate_apk_path, validate_deep_link,
+    validate_package_name, validate_permission_name, validate_relative_dir, validate_serial,
 };
 
 /// Temporary PNG path on the Android device for binary-safe screenshots.
@@ -36,6 +35,162 @@ pub struct UninstallResult {
 pub struct ScreenshotResult {
     pub local_path: String,
     pub fallback_notice: Option<String>,
+}
+
+/// Outcome of installing an APK (with optional interactive conflict recovery).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallResult {
+    pub message: String,
+    pub recovered_via: Option<&'static str>,
+}
+
+/// Installs an `.apk` onto `serial` with `adb install -r -t` inside `host::begin_task` (60s budget).
+///
+/// Automatically offers interactive recovery when encountering:
+/// - `INSTALL_FAILED_UPDATE_INCOMPATIBLE`: uninstall existing package and reinstall.
+/// - `INSTALL_FAILED_VERSION_DOWNGRADE`: install with `-d` (allow downgrade) or uninstall & reinstall.
+pub fn install_apk_with_recovery(
+    serial: &str,
+    apk_path: &str,
+    known_package: Option<&str>,
+) -> Result<InstallResult, Error> {
+    let valid_serial = validate_serial(serial).map_err(Error::from)?;
+    let valid_apk = validate_apk_path(apk_path).map_err(Error::from)?;
+    let apk_name = valid_apk.rsplit('/').next().unwrap_or(valid_apk);
+
+    let task = host::begin_task(
+        &format!("Android OToolkit: Installing {apk_name}..."),
+        true,
+    );
+    task.report(25, Some(100), Some("Running adb install -r -t..."));
+
+    let out = run_adb_for_device_raw(valid_serial, &["install", "-r", "-t", valid_apk])
+        .map_err(Error::from)?;
+    let status = out.status.unwrap_or(-1);
+    let succeeded =
+        status == 0 && out.stdout.contains("Success") && !out.stdout.contains("Failure");
+    if succeeded {
+        task.report(100, Some(100), Some("Installed"));
+        return Ok(InstallResult {
+            message: format!("Installed {apk_name} on {valid_serial}"),
+            recovered_via: None,
+        });
+    }
+
+    let ctx = AdbErrorContext {
+        serial: Some(valid_serial.to_owned()),
+        package: known_package.map(ToOwned::to_owned),
+        apk_path: Some(valid_apk.to_owned()),
+    };
+    let diag = diagnose_adb_output("install", status, &out.stdout, &out.stderr, &ctx);
+    let combined = format!("{}\n{}", out.stdout, out.stderr);
+
+    // 1. Signature mismatch recovery (INSTALL_FAILED_UPDATE_INCOMPATIBLE)
+    if combined.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+        let items = [
+            PickItem::new("uninstall_reinstall", "Uninstall existing app & reinstall")
+                .description("Removes the conflicting signed package, then retries adb install -r -t"),
+            PickItem::new("cancel", "Cancel").description("Abort installation"),
+        ];
+        let Some(choice) = host::pick(
+            "Signature Conflict (INSTALL_FAILED_UPDATE_INCOMPATIBLE)",
+            &items,
+        )?
+        else {
+            return Err(Error::Cancelled);
+        };
+        if choice != "uninstall_reinstall" {
+            return Err(Error::Cancelled);
+        }
+
+        let pkg = resolve_package_for_uninstall(known_package)?;
+        task.report(55, Some(100), Some(&format!("Uninstalling {pkg}...")));
+        let _ = run_adb_for_device_raw(valid_serial, &["uninstall", &pkg]).map_err(Error::from)?;
+
+        task.report(80, Some(100), Some("Reinstalling APK..."));
+        retry_install_or_err(valid_serial, &["install", "-r", "-t", valid_apk], &ctx)?;
+        task.report(100, Some(100), Some("Reinstalled"));
+        return Ok(InstallResult {
+            message: format!("Uninstalled {pkg} and reinstalled {apk_name} on {valid_serial}"),
+            recovered_via: Some("uninstall_and_reinstall"),
+        });
+    }
+
+    // 2. Version downgrade recovery (INSTALL_FAILED_VERSION_DOWNGRADE)
+    if combined.contains("INSTALL_FAILED_VERSION_DOWNGRADE") {
+        let items = [
+            PickItem::new("downgrade", "Install with -d (allow version downgrade)")
+                .description("Retries adb install -r -t -d without clearing app data"),
+            PickItem::new("uninstall_reinstall", "Uninstall existing app & reinstall")
+                .description("Removes the newer package, then retries adb install -r -t"),
+            PickItem::new("cancel", "Cancel").description("Abort installation"),
+        ];
+        let Some(choice) = host::pick(
+            "Version Downgrade Conflict (INSTALL_FAILED_VERSION_DOWNGRADE)",
+            &items,
+        )?
+        else {
+            return Err(Error::Cancelled);
+        };
+
+        match choice.as_str() {
+            "downgrade" => {
+                task.report(75, Some(100), Some("Retrying adb install -r -t -d..."));
+                retry_install_or_err(valid_serial, &["install", "-r", "-t", "-d", valid_apk], &ctx)?;
+                task.report(100, Some(100), Some("Installed with downgrade"));
+                return Ok(InstallResult {
+                    message: format!("Installed {apk_name} with -d downgrade on {valid_serial}"),
+                    recovered_via: Some("downgrade_flag"),
+                });
+            }
+            "uninstall_reinstall" => {
+                let pkg = resolve_package_for_uninstall(known_package)?;
+                task.report(55, Some(100), Some(&format!("Uninstalling {pkg}...")));
+                let _ =
+                    run_adb_for_device_raw(valid_serial, &["uninstall", &pkg]).map_err(Error::from)?;
+                task.report(80, Some(100), Some("Reinstalling APK..."));
+                retry_install_or_err(valid_serial, &["install", "-r", "-t", valid_apk], &ctx)?;
+                task.report(100, Some(100), Some("Reinstalled"));
+                return Ok(InstallResult {
+                    message: format!("Uninstalled {pkg} and reinstalled {apk_name} on {valid_serial}"),
+                    recovered_via: Some("uninstall_and_reinstall"),
+                });
+            }
+            _ => return Err(Error::Cancelled),
+        }
+    }
+
+    Err(diag.error.into())
+}
+
+fn resolve_package_for_uninstall(known_package: Option<&str>) -> Result<String, Error> {
+    if let Some(pkg) = known_package.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(validate_package_name(pkg).map_err(Error::from)?.to_owned());
+    }
+    let Some(entered) = host::input(
+        "Package name to uninstall before reinstalling (e.g. com.example.app)",
+        None,
+    )?
+    else {
+        return Err(Error::Cancelled);
+    };
+    Ok(validate_package_name(entered.trim())
+        .map_err(Error::from)?
+        .to_owned())
+}
+
+fn retry_install_or_err(
+    serial: &str,
+    args: &[&str],
+    ctx: &AdbErrorContext,
+) -> Result<(), Error> {
+    let retry = run_adb_for_device_raw(serial, args).map_err(Error::from)?;
+    let status = retry.status.unwrap_or(-1);
+    if status == 0 && retry.stdout.contains("Success") && !retry.stdout.contains("Failure") {
+        return Ok(());
+    }
+    let diag = diagnose_adb_output("install", status, &retry.stdout, &retry.stderr, ctx);
+    Err(diag.error.into())
 }
 
 /// Launches an Android app via `am start -n <pkg>/<activity>`, automatically falling back
@@ -409,68 +564,6 @@ pub fn take_screenshot(
     })
 }
 
-/// Opens a native OpenIDEA `ProcessLog` Logcat tab for `device` (`-T 200` with `Errors Only`
-/// and `Crash Buffer` toggles; optionally filtered by `pidof -s <package>`).
-pub fn open_process_logcat(
-    device: &Device,
-    package_filter: Option<&str>,
-) -> Result<String, OToolkitError> {
-    let valid_serial = validate_serial(&device.serial)?;
-    let mut args: Vec<String> = vec![
-        "-s".into(),
-        valid_serial.to_owned(),
-        "logcat".into(),
-        "-v".into(),
-        "threadtime".into(),
-        "-T".into(),
-        "200".into(),
-    ];
-
-    let mut suffix = String::from("All");
-    if let Some(pkg) = package_filter {
-        let valid_pkg = validate_package_name(pkg)?;
-        match query_app_pid(valid_serial, valid_pkg) {
-            Some(pid) => {
-                args.push(format!("--pid={pid}"));
-                suffix = format!("{valid_pkg} (PID {pid})");
-            }
-            None => {
-                host::notify(
-                    NotificationLevel::Info,
-                    "Android OToolkit: Logcat",
-                    &format!("App '{valid_pkg}' is not currently running; showing full device Logcat."),
-                );
-            }
-        }
-    }
-
-    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let log = ProcessLog::new("adb", &arg_refs)
-        .toggle("errors", "Errors Only (*:E)", &["*:E"])
-        .toggle("crash", "Crash Buffer", &["-b", "crash"]);
-
-    let key_suffix = if package_filter.is_some() { "app" } else { "all" };
-    let key = format!("android-logcat-{valid_serial}-{key_suffix}");
-    let title = format!("Logcat · {} ({suffix})", device.display_name());
-    host::open_log_tab(&key, &title, &log)
-        .map_err(|err| diagnose_host_error("adb", &err.to_string()))?;
-
-    Ok(format!("Opened {title}"))
-}
-
-fn query_app_pid(serial: &str, package: &str) -> Option<String> {
-    let out = run_adb_for_device_raw(serial, &["shell", "pidof", "-s", package]).ok()?;
-    if out.status != Some(0) {
-        return None;
-    }
-    let pid = out.stdout.trim();
-    if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) {
-        Some(pid.to_owned())
-    } else {
-        None
-    }
-}
-
 fn resolve_screenshot_path(
     project: Option<&host::Project>,
     screenshot_dir_setting: &str,
@@ -674,29 +767,88 @@ mod tests {
     }
 
     #[test]
-    fn open_adb_shell_and_logcat_delegate_to_host_tabs() {
+    fn open_adb_shell_delegates_to_host_terminal() {
         let mock = MockHost::install().with_capabilities(&["process:adb"]);
-        mock.on_process("adb", |args, _| {
-            if args.iter().any(|a| a == "pidof") {
-                return Ok(ProcessOutput {
-                    status: Some(0),
-                    stdout: "4242\n".into(),
-                    stderr: String::new(),
-                });
-            }
-            Ok(ProcessOutput::default())
-        });
-
         let dev = sample_device();
         open_adb_shell(&dev).expect("open_adb_shell");
         assert_eq!(mock.terminals().len(), 1);
         assert_eq!(mock.terminals()[0].program, "adb");
         assert_eq!(mock.terminals()[0].args, vec!["-s", "3A121FDH300012", "shell"]);
+    }
 
-        open_process_logcat(&dev, Some("com.example.demo")).expect("open_process_logcat");
-        let tabs = mock.log_tabs();
-        assert_eq!(tabs.len(), 1);
-        assert!(tabs[0].log.args.contains(&"--pid=4242".to_owned()));
-        assert!(tabs[0].log.args.contains(&"-T".to_owned()));
+    #[test]
+    fn install_apk_recovers_from_signature_conflict_and_downgrade() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        // 1. INSTALL_FAILED_UPDATE_INCOMPATIBLE -> uninstall & reinstall
+        {
+            let mock = MockHost::install().with_capabilities(&["process:adb"]);
+            mock.answer_next_prompt(Some(&["uninstall_reinstall"]));
+            let installs = Arc::new(AtomicUsize::new(0));
+            let installs_clone = Arc::clone(&installs);
+            mock.on_process("adb", move |args, _| {
+                if args.iter().any(|a| a == "uninstall") {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "Success\n".into(),
+                        stderr: String::new(),
+                    });
+                }
+                let n = installs_clone.fetch_add(1, AtomicOrdering::SeqCst);
+                if n == 0 {
+                    Ok(ProcessOutput {
+                        status: Some(1),
+                        stdout: "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]".into(),
+                        stderr: String::new(),
+                    })
+                } else {
+                    Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "Success\n".into(),
+                        stderr: String::new(),
+                    })
+                }
+            });
+
+            let res = install_apk_with_recovery(
+                "3A121FDH300012",
+                "/tmp/app-debug.apk",
+                Some("com.example.demo"),
+            )
+            .expect("signature recovery should succeed");
+            assert_eq!(res.recovered_via, Some("uninstall_and_reinstall"));
+            assert_eq!(mock.tasks().len(), 1);
+            assert!(mock.tasks()[0].ended);
+        }
+
+        // 2. INSTALL_FAILED_VERSION_DOWNGRADE -> -d retry
+        {
+            let mock = MockHost::install().with_capabilities(&["process:adb"]);
+            mock.answer_next_prompt(Some(&["downgrade"]));
+            mock.on_process("adb", |args, _| {
+                if args.iter().any(|a| a == "-d") {
+                    Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "Success\n".into(),
+                        stderr: String::new(),
+                    })
+                } else {
+                    Ok(ProcessOutput {
+                        status: Some(1),
+                        stdout: "Failure [INSTALL_FAILED_VERSION_DOWNGRADE]".into(),
+                        stderr: String::new(),
+                    })
+                }
+            });
+
+            let res = install_apk_with_recovery(
+                "3A121FDH300012",
+                "/tmp/app-debug.apk",
+                Some("com.example.demo"),
+            )
+            .expect("downgrade recovery should succeed");
+            assert_eq!(res.recovered_via, Some("downgrade_flag"));
+        }
     }
 }

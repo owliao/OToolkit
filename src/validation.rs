@@ -274,3 +274,30 @@ pub fn validate_relative_dir(raw: &str) -> Result<String, OToolkitError> {
     }
     Ok(trimmed.to_owned())
 }
+
+/// Validates a local `.apk` file path before passing it to `adb install`.
+///
+/// Rejects empty paths, leading `-` (prevents flag injection), control characters,
+/// and paths that do not end with `.apk` (case-insensitive).
+pub fn validate_apk_path(raw: &str) -> Result<&str, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.len() > MAX_DEEP_LINK_LEN {
+        return Err(OToolkitError::InvalidInput {
+            field: "apk_path",
+            reason: "invalid APK path".into(),
+        });
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        return Err(OToolkitError::InvalidInput {
+            field: "apk_path",
+            reason: "control characters are not allowed in APK path".into(),
+        });
+    }
+    if !trimmed.to_ascii_lowercase().ends_with(".apk") {
+        return Err(OToolkitError::InvalidInput {
+            field: "apk_path",
+            reason: "expected a .apk file path".into(),
+        });
+    }
+    Ok(trimmed)
+}
