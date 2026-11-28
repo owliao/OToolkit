@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Android Logcat (M0 Spike)</title>
+  <style>
+    :root {
+      box-sizing: border-box;
+    }
+    *, *::before, *::after {
+      box-sizing: inherit;
+    }
+    body {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background: var(--openidea-bg, #1e1f22);
+      color: var(--openidea-fg, #bcbec4);
+      font-family: var(--openidea-font-ui, system-ui, sans-serif);
+      font-size: var(--openidea-font-size, 12px);
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: var(--openidea-bg-elevated, #2b2d30);
+      border-bottom: 1px solid var(--openidea-border, #393b40);
+      flex-shrink: 0;
+    }
+    .toolbar button {
+      background: var(--openidea-bg-input, #2b2d30);
+      color: var(--openidea-fg, #bcbec4);
+      border: 1px solid var(--openidea-border, #4e5157);
+      border-radius: 4px;
+      padding: 4px 10px;
+      cursor: pointer;
+      font: inherit;
+    }
+    .toolbar button.primary {
+      background: var(--openidea-accent, #3574f0);
+      color: var(--openidea-fg-on-accent, #ffffff);
+      border-color: transparent;
+    }
+    .toolbar .meta {
+      color: var(--openidea-fg-muted, #868a91);
+      margin-left: auto;
+      font-family: var(--openidea-font-mono, monospace);
+    }
+    #log-output {
+      flex: 1;
+      margin: 0;
+      padding: 8px 10px;
+      overflow: auto;
+      font-family: var(--openidea-font-mono, monospace);
+      font-size: 12px;
+      line-height: 20px;
+      white-space: pre;
+      user-select: text;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button id="btn-start" class="primary">Start Logcat PTY</button>
+    <button id="btn-stop">Stop</button>
+    <button id="btn-clear">Clear</button>
+    <span id="status" class="meta">Idle (v2 · -T 100)</span>
+  </div>
+  <pre id="log-output" aria-live="polite"></pre>
+
+  <script>
+    (function () {
+      const MAX_LINES = 2000;
+      const outputEl = document.getElementById('log-output');
+      const statusEl = document.getElementById('status');
+      const btnStart = document.getElementById('btn-start');
+      const btnStop = document.getElementById('btn-stop');
+      const btnClear = document.getElementById('btn-clear');
+
+      let activeSerial = '';
+      let activeArgs = null;
+      let sessionCounter = 0;
+      let sessionId = 'otoolkit-logcat-1';
+      let running = false;
+      let lineCount = 0;
+      let pendingBuffer = '';
+      let lines = [];
+      let dirty = false;
+
+      function sendPty(op, extra) {
+        openidea.postMessage(JSON.stringify(Object.assign({ op: op, sessionId: sessionId }, extra || {})));
+      }
+
+      function setStatus(text) {
+        statusEl.textContent = text;
+      }
+
+      function startLogcat(serial, customArgs) {
+        if (running) {
+          sendPty('pty-kill');
+          running = false;
+        }
+        sessionCounter++;
+        sessionId = 'otoolkit-logcat-' + sessionCounter;
+        const args = Array.isArray(customArgs) && customArgs.length > 0
+          ? customArgs.slice()
+          : (serial ? ['-s', serial] : []).concat(['logcat', '-v', 'threadtime', '-T', '100']);
+        lines = [];
+        pendingBuffer = '';
+        lineCount = 0;
+        outputEl.textContent = '';
+        running = true;
+        setStatus('Streaming v2 (' + (serial || 'default') + ' · -T 100) · 0 lines');
+        sendPty('pty-spawn', { program: 'adb', args: args, cols: 160, rows: 40 });
+      }
+
+      function stopLogcat() {
+        if (running) {
+          sendPty('pty-kill');
+          running = false;
+          setStatus('Stopped · ' + lineCount + ' lines');
+        }
+      }
+
+      setInterval(function () {
+        if (!dirty) return;
+        dirty = false;
+        outputEl.textContent = lines.join('\n');
+        outputEl.scrollTop = outputEl.scrollHeight;
+        setStatus((running ? 'Streaming' : 'Stopped') + ' (' + (activeSerial || 'default') + ') · ' + lineCount + ' lines');
+      }, 100);
+
+      openidea.onMessage(function (raw) {
+        let msg;
+        try {
+          msg = JSON.parse(raw);
+        } catch (_) {
+          return;
+        }
+
+        if (msg.op === 'pty-data') {
+          // Acknowledge immediately to prevent exceeding OpenIDEA's 256 KiB pending output cap.
+          sendPty('pty-ack', { sequence: msg.sequence });
+          const text = (pendingBuffer + String(msg.data || '')).replace(/\r/g, '');
+          const parts = text.split('\n');
+          pendingBuffer = parts.pop() || '';
+          for (let i = 0; i < parts.length; i++) {
+            if (parts[i].length === 0) continue;
+            lines.push(parts[i]);
+            lineCount++;
+          }
+          if (lines.length > MAX_LINES) {
+            lines = lines.slice(lines.length - MAX_LINES);
+          }
+          dirty = true;
+          return;
+        }
+
+        if (msg.op === 'pty-error') {
+          running = false;
+          lines.push('[PTY ERROR] ' + String(msg.error || 'unknown'));
+          dirty = true;
+          return;
+        }
+
+        if (msg.op === 'pty-exit') {
+          running = false;
+          lines.push('[PTY EXIT] code=' + String(msg.exitCode));
+          dirty = true;
+          return;
+        }
+
+        if (msg.type === 'context') {
+          activeSerial = msg.serial || '';
+          activeArgs = Array.isArray(msg.args) ? msg.args : null;
+          startLogcat(activeSerial, activeArgs);
+        }
+      });
+
+      btnStart.addEventListener('click', function () {
+        startLogcat(activeSerial, activeArgs);
+      });
+      btnStop.addEventListener('click', stopLogcat);
+      btnClear.addEventListener('click', function () {
+        lines = [];
+        pendingBuffer = '';
+        lineCount = 0;
+        outputEl.textContent = '';
+        setStatus((running ? 'Streaming' : 'Idle') + ' · 0 lines');
+      });
+      window.addEventListener('beforeunload', stopLogcat);
+
+      // Signal readiness to WASM plugin
+      openidea.postMessage(JSON.stringify({ type: 'ready' }));
+    })();
+  </script>
+</body>
+</html>

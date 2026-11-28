@@ -1,0 +1,67 @@
+{
+  "properties": {
+    "android.defaultPackageName": {
+      "type": "string",
+      "title": "Default Package Name",
+      "description": "Manual override for target applicationId (empty = auto-detect from Gradle/Manifest).",
+      "default": ""
+    },
+    "android.defaultLaunchActivity": {
+      "type": "string",
+      "title": "Default Launch Activity",
+      "description": "Manual override for Launcher Activity (empty = auto-detect from AndroidManifest.xml).",
+      "default": ""
+    },
+    "android.gradleMode": {
+      "type": "string",
+      "title": "Gradle Invocation Mode",
+      "description": "Strategy used to compile Android Gradle projects.",
+      "enum": ["auto", "gradle", "gradlew", "terminal"],
+      "default": "gradle"
+    },
+    "android.scrcpy.maxSize": {
+      "type": "integer",
+      "title": "Scrcpy Max Size",
+      "description": "Max video dimension for scrcpy (0 = unlimited).",
+      "default": 1080
+    },
+    "android.scrcpy.bitRate": {
+      "type": "string",
+      "title": "Scrcpy Bit Rate",
+      "description": "Video bit rate passed to scrcpy (-b).",
+      "default": "8M"
+    },
+    "android.scrcpy.turnScreenOff": {
+      "type": "boolean",
+      "title": "Scrcpy Turn Screen Off",
+      "default": false
+    },
+    "android.scrcpy.alwaysOnTop": {
+      "type": "boolean",
+      "title": "Scrcpy Always On Top",
+      "default": false
+    },
+    "android.scrcpy.stayAwake": {
+      "type": "boolean",
+      "title": "Scrcpy Stay Awake",
+      "default": true
+    },
+    "android.logcat.defaultLevel": {
+      "type": "string",
+      "title": "Logcat Default Level",
+      "enum": ["V", "D", "I", "W", "E"],
+      "default": "D"
+    },
+    "android.logcat.maxLines": {
+      "type": "integer",
+      "title": "Logcat Max Buffer Lines",
+      "default": 10000
+    },
+    "android.screenshotDir": {
+      "type": "string",
+      "title": "Screenshot Directory",
+      "description": "Empty saves to plugin private directory; relative path saves inside project (requires optional project.write).",
+      "default": ""
+    }
+  }
+}

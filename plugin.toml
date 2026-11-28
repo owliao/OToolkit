@@ -1,0 +1,84 @@
+id = "owliao.android-otoolkit"
+name = "Android OToolkit"
+version = "0.1.0"
+description = "All-in-one Android workflow for OpenIDEA: ADB Idea, ADB Wi-Fi, Scrcpy, lightweight Gradle Run, and real-time Logcat."
+authors = ["owliao <2457968197@qq.com>"]
+license = "MIT"
+categories = ["tools"]
+icon = "icon.svg"
+icon-dark = "icon-dark.svg"
+engines.openidea = "^1.4"
+wasm = "dist/plugin.wasm"
+activation = ["on-command:*", "on-view:android.devices", "on-event:run-exited"]
+
+[capabilities]
+required = [
+  "project.read",
+  "storage",
+  "process:adb",
+]
+optional = [
+  "process:scrcpy",
+  "process:gradle",
+  "process:emulator",
+  "project.write",
+]
+
+[contributes.settings]
+schema = "settings.schema.json"
+
+[[contributes.runDetectors]]
+id = "android-gradle"
+name = "Android Gradle"
+files = [
+  "settings.gradle",
+  "settings.gradle.kts",
+  "build.gradle",
+  "build.gradle.kts",
+]
+command = "gradle"
+args = []
+
+[[contributes.runConfigurations]]
+files = [
+  "settings.gradle",
+  "settings.gradle.kts",
+  "build.gradle",
+  "build.gradle.kts",
+]
+
+[[contributes.views]]
+id = "android.devices"
+title = "Android OToolkit"
+location = "right"
+
+[[contributes.views]]
+id = "android.logcat"
+title = "Android Logcat"
+location = "bottom"
+web = "web/logcat/index.html"
+
+[[contributes.commands]]
+id = "devices.refresh"
+title = "Android: Refresh Devices"
+category = "Android"
+
+[[contributes.commands]]
+id = "spike.gradle-run"
+title = "Android: Build, Install & Run (M0 Spike)"
+category = "Android"
+
+[[contributes.commands]]
+id = "device.logcat"
+title = "Android: Open Logcat (ProcessLog)"
+category = "Android"
+
+[[contributes.commands]]
+id = "device.logcat-web"
+title = "Android: Open Logcat (WebView PTY)"
+category = "Android"
+
+[[contributes.commands]]
+id = "emulator.launch"
+title = "Android: Launch Emulator (AVD)"
+category = "Android"

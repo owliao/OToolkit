@@ -21,3 +21,6 @@ Thumbs.db
 
 # Screenshots / local test captures
 .android-screenshots/
+
+# Ephemeral M0 Android Gradle sample project
+m0-android-sample/
