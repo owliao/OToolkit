@@ -9,7 +9,12 @@ pub use gradle::{
 pub use manifest::{ManifestInfo, normalize_activity_name, parse_android_manifest};
 pub use scanner::scan_workspace_project;
 
-use crate::models::{AndroidModule, OutputMetadata};
+use std::collections::HashSet;
+
+use openidea_plugin::Project;
+
+use crate::models::{AndroidModule, AndroidProject, OutputMetadata};
+use crate::validation::{validate_jvm_class_name, validate_source_file_name};
 
 /// Combines parsed Gradle metadata with optional `AndroidManifest.xml` metadata into a complete
 /// [`AndroidModule`].
@@ -69,4 +74,106 @@ pub fn extract_primary_apk_filename(json: &str) -> Option<String> {
         .into_iter()
         .map(|el| el.output_file)
         .find(|file| !file.trim().is_empty())
+}
+
+/// Strips JVM inner-class / Kotlin Lambda / Companion suffixes (`$...`) from a qualified class name.
+///
+/// Examples:
+/// - `com.example.ui.MainActivity$onCreate$1` -> `com.example.ui.MainActivity`
+/// - `com.example.ui.MainActivity$Companion` -> `com.example.ui.MainActivity`
+pub fn strip_inner_class_suffix(class_name: &str) -> &str {
+    class_name
+        .split_once('$')
+        .map(|(outer, _)| outer)
+        .unwrap_or(class_name)
+}
+
+/// Generates ordered project-relative candidate paths for a Kotlin/Java stacktrace frame
+/// `(class_name, file_name)` across all discovered modules and their `main`/flavor/buildType
+/// source sets.
+pub fn candidate_source_paths(
+    android_project: Option<&AndroidProject>,
+    class_name: &str,
+    file_name: &str,
+) -> Vec<String> {
+    let Ok(valid_class) = validate_jvm_class_name(class_name) else {
+        return Vec::new();
+    };
+    let Ok(valid_file) = validate_source_file_name(file_name) else {
+        return Vec::new();
+    };
+
+    let outer = strip_inner_class_suffix(valid_class);
+    let pkg_dir = outer
+        .rsplit_once('.')
+        .map(|(pkg, _)| pkg.replace('.', "/"))
+        .unwrap_or_default();
+
+    let lang_order: [&str; 2] = if valid_file.to_ascii_lowercase().ends_with(".kt") {
+        ["kotlin", "java"]
+    } else {
+        ["java", "kotlin"]
+    };
+
+    let mut module_dirs: Vec<(String, Vec<String>)> = Vec::new();
+    if let Some(proj) = android_project {
+        for m in &proj.modules {
+            let mut source_sets = vec!["main".to_owned()];
+            let mut seen_sets = HashSet::new();
+            seen_sets.insert("main".to_owned());
+            for v in &m.variants {
+                for fl in &v.flavors {
+                    if !fl.is_empty() && seen_sets.insert(fl.clone()) {
+                        source_sets.push(fl.clone());
+                    }
+                }
+                if !v.build_type.is_empty() && seen_sets.insert(v.build_type.clone()) {
+                    source_sets.push(v.build_type.clone());
+                }
+                if !v.name.is_empty() && seen_sets.insert(v.name.clone()) {
+                    source_sets.push(v.name.clone());
+                }
+            }
+            module_dirs.push((m.dir_rel.trim_matches('/').to_owned(), source_sets));
+        }
+    }
+    if module_dirs.is_empty() {
+        module_dirs.push((
+            "app".to_owned(),
+            vec!["main".to_owned(), "debug".to_owned(), "release".to_owned()],
+        ));
+        module_dirs.push((String::new(), vec!["main".to_owned()]));
+    }
+
+    let mut candidates = Vec::new();
+    let mut seen_paths = HashSet::new();
+    for (dir_rel, source_sets) in &module_dirs {
+        for set in source_sets {
+            for lang in lang_order {
+                let rel = match (dir_rel.is_empty(), pkg_dir.is_empty()) {
+                    (false, false) => format!("{dir_rel}/src/{set}/{lang}/{pkg_dir}/{valid_file}"),
+                    (false, true) => format!("{dir_rel}/src/{set}/{lang}/{valid_file}"),
+                    (true, false) => format!("src/{set}/{lang}/{pkg_dir}/{valid_file}"),
+                    (true, true) => format!("src/{set}/{lang}/{valid_file}"),
+                };
+                if seen_paths.insert(rel.clone()) {
+                    candidates.push(rel);
+                }
+            }
+        }
+    }
+    candidates
+}
+
+/// Resolves a stacktrace frame `(class_name, file_name)` to an existing project-relative path
+/// inside the open OpenIDEA workspace (`project.read` sandbox).
+pub fn resolve_source_location(
+    project: &Project,
+    android_project: Option<&AndroidProject>,
+    class_name: &str,
+    file_name: &str,
+) -> Option<String> {
+    candidate_source_paths(android_project, class_name, file_name)
+        .into_iter()
+        .find(|candidate| project.exists(candidate).unwrap_or(false))
 }

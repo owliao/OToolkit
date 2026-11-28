@@ -25,6 +25,7 @@ pub struct PluginSettings {
     pub default_launch_activity: Option<String>,
     pub gradle_mode: String,
     pub logcat_default_level: String,
+    pub logcat_max_lines: usize,
     pub screenshot_dir: String,
     pub scrcpy: ScrcpyOptions,
 }
@@ -36,6 +37,7 @@ impl Default for PluginSettings {
             default_launch_activity: None,
             gradle_mode: "gradle".to_owned(),
             logcat_default_level: "D".to_owned(),
+            logcat_max_lines: 10_000,
             screenshot_dir: String::new(),
             scrcpy: ScrcpyOptions::default(),
         }
@@ -206,6 +208,11 @@ pub fn read_plugin_settings(stored_scrcpy: &ScrcpyOptions) -> PluginSettings {
         .filter(|s| matches!(s.as_str(), "V" | "D" | "I" | "W" | "E"))
         .unwrap_or_else(|| "D".to_owned());
 
+    let logcat_max_lines = host::setting_number("android.logcat.maxLines")
+        .filter(|n| n.is_finite() && *n >= 500.0)
+        .map(|n| (n as usize).clamp(500, 100_000))
+        .unwrap_or(10_000);
+
     let screenshot_dir = host::setting_string("android.screenshotDir")
         .map(|s| s.trim().to_owned())
         .unwrap_or_default();
@@ -233,6 +240,7 @@ pub fn read_plugin_settings(stored_scrcpy: &ScrcpyOptions) -> PluginSettings {
         default_launch_activity,
         gradle_mode,
         logcat_default_level,
+        logcat_max_lines,
         screenshot_dir,
         scrcpy: ScrcpyOptions {
             max_size,

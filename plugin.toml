@@ -1,7 +1,7 @@
 id = "owliao.android-otoolkit"
 name = "Android OToolkit"
-version = "0.2.0"
-description = "All-in-one Android workflow for OpenIDEA: Device Center, ADB Wi-Fi, ADB Idea actions, lightweight Gradle Run, native Logcat, APK install, and Scrcpy."
+version = "0.3.0"
+description = "All-in-one Android workflow for OpenIDEA: Device Center, ADB Wi-Fi, ADB Idea actions, lightweight Gradle Run, WebView Logcat with stacktrace jump, AVD Emulator launcher, APK install, and Scrcpy."
 authors = ["owliao <2457968197@qq.com>"]
 license = "MIT"
 categories = ["tools"]
@@ -9,7 +9,7 @@ icon = "icon.svg"
 icon-dark = "icon-dark.svg"
 engines.openidea = "^1.4"
 wasm = "dist/plugin.wasm"
-activation = ["on-command:*", "on-view:android.devices", "on-event:run-exited"]
+activation = ["on-command:*", "on-view:android.devices", "on-view:android.logcat", "on-event:run-exited"]
 
 [capabilities]
 required = [
@@ -54,12 +54,11 @@ id = "android.devices"
 title = "Android OToolkit"
 location = "right"
 
-# M3 (v0.3.0): Persistent enhanced Logcat WebView
-# [[contributes.views]]
-# id = "android.logcat"
-# title = "Android Logcat"
-# location = "bottom"
-# web = "web/logcat/index.html"
+[[contributes.views]]
+id = "android.logcat"
+title = "Android Logcat"
+location = "bottom"
+web = "web/logcat/index.html"
 
 # ---------- Menus ----------
 [[contributes.menus]]
@@ -80,6 +79,11 @@ category = "Android"
 [[contributes.commands]]
 id = "devices.select"
 title = "Android: Select Active Device"
+category = "Android"
+
+[[contributes.commands]]
+id = "emulator.launch"
+title = "Android: Launch AVD Emulator"
 category = "Android"
 
 [[contributes.commands]]

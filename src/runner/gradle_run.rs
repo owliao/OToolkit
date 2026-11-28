@@ -28,11 +28,16 @@ pub fn build_run_configurations(project: &AndroidProject) -> Vec<PluginRunConfig
             mod_display
         };
         for variant in &module.variants {
+            let top_bar_task = if variant.build_type.eq_ignore_ascii_case("debug") {
+                variant.assemble_task.replacen(":assemble", ":install", 1)
+            } else {
+                variant.assemble_task.clone()
+            };
             configs.push(PluginRunConfiguration {
                 id: encode_run_config_id(&module.gradle_path, &variant.name),
                 name: format!("Android: {mod_display} ({})", variant.name),
                 program: "gradle".to_owned(),
-                args: vec![variant.assemble_task.clone()],
+                args: vec![top_bar_task],
                 cwd: None,
                 test: false,
                 framework: None,
@@ -60,16 +65,21 @@ pub fn encode_run_config_id(module_gradle_path: &str, variant_name: &str) -> Str
 }
 
 /// Finds the `(module, variant)` in `project` whose encoded configuration ID matches `config_id`.
+/// Accepts either bare `android-run.<mod>.<var>` or host-prefixed `plugin:<plugin>:android-run.<mod>.<var>`.
 pub fn find_module_variant_by_config_id<'a>(
     project: &'a AndroidProject,
     config_id: &str,
 ) -> Option<(&'a AndroidModule, &'a BuildVariant)> {
-    if !config_id.starts_with(RUN_CONFIG_PREFIX) {
+    let bare = config_id
+        .rsplit_once(':')
+        .map(|(_, tail)| tail)
+        .unwrap_or(config_id);
+    if !bare.starts_with(RUN_CONFIG_PREFIX) {
         return None;
     }
     for module in &project.modules {
         for variant in &module.variants {
-            if encode_run_config_id(&module.gradle_path, &variant.name) == config_id {
+            if encode_run_config_id(&module.gradle_path, &variant.name) == bare {
                 return Some((module, variant));
             }
         }
@@ -301,7 +311,7 @@ pub fn start_build_pipeline(
         variant: variant.clone(),
         device_serial: device.serial.clone(),
         launcher_activity,
-        auto_open_logcat: false,
+        auto_open_logcat: true,
     })
 }
 
@@ -432,7 +442,8 @@ mod tests {
         assert_eq!(configs[0].id, "android-run.app.freedebug");
         assert_eq!(configs[0].name, "Android: app (freeDebug)");
         assert_eq!(configs[0].program, "gradle");
-        assert_eq!(configs[0].args, vec![":app:assembleFreeDebug"]);
+        assert_eq!(configs[0].args, vec![":app:installFreeDebug"]);
+        assert_eq!(configs[1].args, vec![":app:assembleProRelease"]);
         for c in &configs {
             assert!(c.id.len() <= 64);
             assert!(c.id.chars().next().is_some_and(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit()));
@@ -442,6 +453,11 @@ mod tests {
             find_module_variant_by_config_id(&proj, &configs[0].id).expect("resolve by id");
         assert_eq!(found_m.gradle_path, ":app");
         assert_eq!(found_v.name, "freeDebug");
+        let prefixed = format!("plugin:owliao.android-otoolkit:{}", configs[0].id);
+        let (prefixed_m, prefixed_v) =
+            find_module_variant_by_config_id(&proj, &prefixed).expect("resolve by prefixed id");
+        assert_eq!(prefixed_m.gradle_path, ":app");
+        assert_eq!(prefixed_v.name, "freeDebug");
     }
 
     #[test]

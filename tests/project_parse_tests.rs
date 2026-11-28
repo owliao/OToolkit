@@ -280,7 +280,7 @@ fn gradle_run_helpers_generate_configs_metadata_dirs_and_apk_ranking() {
         configs
             .iter()
             .any(|c| c.name == "Android: app (freeStagingDebug)"
-                && c.args == vec![":app:assembleFreeStagingDebug"]
+                && c.args == vec![":app:installFreeStagingDebug"]
                 && find_module_variant_by_config_id(&project, &c.id)
                     .is_some_and(|(m, v)| m.gradle_path == ":app" && v.name == "freeStagingDebug"))
     );

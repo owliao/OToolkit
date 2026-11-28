@@ -301,3 +301,82 @@ pub fn validate_apk_path(raw: &str) -> Result<&str, OToolkitError> {
     }
     Ok(trimmed)
 }
+
+/// Validates an Android Virtual Device (AVD) name before passing it to `emulator -avd <name>`.
+///
+/// Rejects empty strings, leading `-` (prevents flag injection), lengths > 128, and any
+/// characters outside ASCII alphanumeric plus `.`, `_`, `-`.
+pub fn validate_avd_name(raw: &str) -> Result<&str, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.len() > MAX_SERIAL_LEN {
+        return Err(OToolkitError::InvalidInput {
+            field: "avd_name",
+            reason: "invalid AVD name".into(),
+        });
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "avd_name",
+            reason: "illegal characters in AVD name".into(),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates a JVM class name extracted from a stacktrace frame (e.g. `com.example.ui.MainActivity$1`).
+pub fn validate_jvm_class_name(raw: &str) -> Result<&str, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.len() > MAX_IDENTIFIER_LEN {
+        return Err(OToolkitError::InvalidInput {
+            field: "class_name",
+            reason: "invalid JVM class name".into(),
+        });
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$'))
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "class_name",
+            reason: "illegal characters in JVM class name".into(),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates a single Java/Kotlin source file basename extracted from a stacktrace frame
+/// (e.g. `MainActivity.kt` or `MainActivity.java`), preventing directory traversal.
+pub fn validate_source_file_name(raw: &str) -> Result<&str, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_IDENTIFIER_LEN
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "file_name",
+            reason: "invalid source file name".into(),
+        });
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.ends_with(".kt") || lower.ends_with(".java")) {
+        return Err(OToolkitError::InvalidInput {
+            field: "file_name",
+            reason: "expected a .kt or .java file name".into(),
+        });
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'$'))
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "file_name",
+            reason: "illegal characters in source file name".into(),
+        });
+    }
+    Ok(trimmed)
+}

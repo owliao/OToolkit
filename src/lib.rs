@@ -23,15 +23,16 @@ use crate::models::{
     DeviceTransport, PendingDeployPipeline, PersistedState,
 };
 use crate::project::normalize_activity_name;
-use crate::runner::{gradle_run, scrcpy};
+use crate::runner::{emulator, gradle_run, scrcpy};
 use crate::validation::{
     validate_activity_name, validate_apk_path, validate_deep_link, validate_package_name,
     validate_serial,
 };
 use crate::views::{
     AppActionKind, BTN_LOGCAT, BTN_QUICK_MENU, BTN_REFRESH, BTN_WIFI, DeviceActionKind,
-    DeviceTreeSnapshot, LogcatPreset, ResolvedAppSummary, SECTION_APP, SECTION_DEVICES,
-    SECTION_RECENT, TreeAction, device_key, logcat_bridge, parse_tree_key, render_device_tree,
+    DeviceTreeSnapshot, HostToWebMsg, LogcatDeviceOption, LogcatPreset, ResolvedAppSummary,
+    SECTION_APP, SECTION_DEVICES, SECTION_RECENT, TreeAction, VIEW_LOGCAT, WebToHostMsg,
+    device_key, logcat_bridge, parse_tree_key, render_device_tree,
 };
 
 /// Tool window view ID declared in `plugin.toml`.
@@ -41,6 +42,7 @@ pub const VIEW_DEVICES: &str = "android.devices";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedAppTarget {
     pub application_id: String,
+    pub namespace: Option<String>,
     pub launcher_activity: Option<String>,
     pub permissions: Vec<String>,
     pub custom_apk_path: Option<String>,
@@ -137,10 +139,19 @@ impl AndroidOToolkit {
         self.expanded_nodes.insert(device_key(serial));
         self.last_status = format!("Active device: {serial}");
         host::refresh_view(VIEW_DEVICES);
+        self.push_logcat_context(None, None);
     }
 
     /// Refreshes connected Android devices (`adb devices -l`) and rescans the active workspace.
     pub fn refresh_devices(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
+        let res = self.refresh_devices_inner(ctx);
+        if res.is_ok() {
+            self.push_logcat_context(ctx, None);
+        }
+        res
+    }
+
+    fn refresh_devices_inner(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
         self.ensure_loaded(ctx);
 
         // Re-scan project on explicit refresh so Gradle/Manifest edits are picked up.
@@ -391,6 +402,9 @@ impl AndroidOToolkit {
 
         Some(ResolvedAppTarget {
             application_id: app_id,
+            namespace: selected_module
+                .and_then(|m| m.namespace.clone())
+                .or_else(|| selected_module.and_then(|m| m.base_application_id.clone())),
             launcher_activity,
             permissions,
             custom_apk_path: override_cfg.and_then(|o| o.custom_apk_path.clone()),
@@ -601,6 +615,8 @@ impl AndroidOToolkit {
                 .description("Select module/variant or override"),
             PickItem::new("devices.select", "📱 Select Active Device…")
                 .description("Switch target device"),
+            PickItem::new("emulator.launch", "▶ Launch AVD Emulator…")
+                .description("List & start local Android Virtual Devices"),
             PickItem::new("devices.refresh", "↻ Refresh Devices").description("adb devices -l"),
         ];
 
@@ -653,7 +669,41 @@ impl AndroidOToolkit {
 
     fn cmd_build_and_run(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
         self.ensure_loaded(ctx);
-        let dev = self.resolve_active_device(ctx)?;
+        let dev = match self.resolve_active_device(ctx) {
+            Ok(d) => d,
+            Err(err) => {
+                // If no online device is connected, offer 1-click AVD launch instead of a dead end.
+                if let Ok(avds) = emulator::list_avds()
+                    && !avds.is_empty()
+                {
+                    let mut items: Vec<PickItem> = avds
+                        .iter()
+                        .map(|avd| {
+                            PickItem::new(avd, &format!("▶ Start Emulator '{avd}'"))
+                                .description("No online device found — boot this AVD, then click Build & Run again")
+                        })
+                        .collect();
+                    items.push(
+                        PickItem::new("__cancel__", "Cancel")
+                            .description("Connect a USB/Wi-Fi device manually first"),
+                    );
+                    if let Ok(Some(choice)) = host::pick("No Online Android Device — Start an Emulator?", &items)
+                        && choice != "__cancel__"
+                    {
+                        let launched = emulator::launch_avd(&choice).map_err(Error::from)?;
+                        host::notify(
+                            NotificationLevel::Info,
+                            "Android OToolkit: Emulator",
+                            &format!("{launched}. Click Build & Run again once booted."),
+                        );
+                        self.last_status = launched.clone();
+                        host::refresh_view(VIEW_DEVICES);
+                        return Ok(launched);
+                    }
+                }
+                return Err(err);
+            }
+        };
 
         if self.cached_project.is_none()
             && let Some(proj) = ctx
@@ -755,6 +805,7 @@ impl AndroidOToolkit {
         }
         self.last_status = res.message.clone();
         host::refresh_view(VIEW_DEVICES);
+        self.push_logcat_context(ctx, None);
         Ok(res.message)
     }
 
@@ -765,6 +816,7 @@ impl AndroidOToolkit {
             .map_err(Error::from)?;
         self.last_status = res.message.clone();
         host::refresh_view(VIEW_DEVICES);
+        self.push_logcat_context(ctx, None);
         Ok(res.message)
     }
 
@@ -791,6 +843,7 @@ impl AndroidOToolkit {
         self.last_status = msg.clone();
         host::notify(NotificationLevel::Info, "Android OToolkit", &msg);
         host::refresh_view(VIEW_DEVICES);
+        self.push_logcat_context(ctx, None);
         Ok(msg)
     }
 
@@ -932,6 +985,7 @@ impl AndroidOToolkit {
             state::save_target_override(self.cached_project_root.as_deref(), None);
             self.last_status = "Reset target app to auto-detect".into();
             host::refresh_view(VIEW_DEVICES);
+            self.push_logcat_context(ctx, None);
             return Ok(self.last_status.clone());
         }
 
@@ -949,6 +1003,7 @@ impl AndroidOToolkit {
             self.state.target_override = Some(cfg);
             self.last_status = format!("Target set to {mod_path} ({var_name})");
             host::refresh_view(VIEW_DEVICES);
+            self.push_logcat_context(ctx, None);
             return Ok(self.last_status.clone());
         }
 
@@ -1004,6 +1059,7 @@ impl AndroidOToolkit {
         self.state.target_override = Some(cfg);
         self.last_status = format!("Target package set to {pkg}");
         host::refresh_view(VIEW_DEVICES);
+        self.push_logcat_context(ctx, None);
         Ok(self.last_status.clone())
     }
 
@@ -1096,6 +1152,291 @@ impl AndroidOToolkit {
         }
     }
 
+    fn cmd_launch_emulator(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
+        self.ensure_loaded(ctx);
+        let avds = match emulator::list_avds() {
+            Ok(list) => list,
+            Err(err) => {
+                let body = format_error_with_hint(&err, "emulator");
+                host::notify(
+                    NotificationLevel::Warning,
+                    "Android OToolkit: Emulator Unavailable",
+                    &body,
+                );
+                self.last_status = "Emulator unavailable".into();
+                host::refresh_view(VIEW_DEVICES);
+                return Err(err.into());
+            }
+        };
+
+        if avds.is_empty() {
+            let msg = "No Android Virtual Devices (AVDs) found. Create an AVD via Android Studio Device Manager or `avdmanager`.";
+            host::notify(NotificationLevel::Info, "Android OToolkit: Emulator", msg);
+            self.last_status = "No AVDs found".into();
+            host::refresh_view(VIEW_DEVICES);
+            return Err(Error::NotFound(msg.into()));
+        }
+
+        let chosen = if avds.len() == 1 {
+            avds[0].clone()
+        } else {
+            let items: Vec<PickItem> = avds
+                .iter()
+                .map(|name| {
+                    PickItem::new(name, name).description("Start Android Virtual Device in managed terminal")
+                })
+                .collect();
+            let Some(picked) = host::pick("Launch Android Virtual Device (AVD)", &items)? else {
+                return Err(Error::Cancelled);
+            };
+            picked
+        };
+
+        match emulator::launch_avd(&chosen) {
+            Ok(msg) => {
+                host::notify(
+                    NotificationLevel::Info,
+                    "Android OToolkit: Emulator",
+                    &format!("{msg}. Click Refresh once the emulator finishes booting."),
+                );
+                self.last_status = msg.clone();
+                host::refresh_view(VIEW_DEVICES);
+                Ok(msg)
+            }
+            Err(err) => {
+                let body = format_error_with_hint(&err, "emulator");
+                host::notify(
+                    NotificationLevel::Warning,
+                    "Android OToolkit: Emulator Unavailable",
+                    &body,
+                );
+                self.last_status = "Emulator launch failed".into();
+                host::refresh_view(VIEW_DEVICES);
+                Err(err.into())
+            }
+        }
+    }
+
+    /// Builds a [`HostToWebMsg::Context`] snapshot for the persistent `android.logcat` WebView.
+    fn build_logcat_context(&mut self, status_message: Option<String>) -> HostToWebMsg {
+        let settings = state::read_plugin_settings(&self.state.scrcpy_options);
+        let online_devices: Vec<&Device> = self
+            .cached_devices
+            .iter()
+            .filter(|d| d.state.is_online())
+            .collect();
+
+        let active_device = self
+            .state
+            .active_device_serial
+            .as_deref()
+            .and_then(|s| online_devices.iter().find(|d| d.serial == s).copied())
+            .or_else(|| online_devices.first().copied())
+            .cloned();
+
+        let target_app = self.resolve_target_app();
+        let pid = match (&active_device, &target_app) {
+            (Some(dev), Some(app)) => {
+                logcat_bridge::query_app_pid(&dev.serial, &app.application_id)
+            }
+            _ => None,
+        };
+
+        let devices = self
+            .cached_devices
+            .iter()
+            .map(LogcatDeviceOption::from_device)
+            .collect();
+
+        HostToWebMsg::Context {
+            serial: active_device.as_ref().map(|d| d.serial.clone()),
+            model: active_device.as_ref().map(|d| d.display_name().to_owned()),
+            package_name: target_app.as_ref().map(|t| t.application_id.clone()),
+            pid,
+            namespace: target_app.as_ref().and_then(|t| t.namespace.clone()),
+            max_lines: settings.logcat_max_lines,
+            default_level: settings.logcat_default_level,
+            devices,
+            status_message,
+        }
+    }
+
+    /// Best-effort context push to the `android.logcat` WebView (silent no-op if the view is closed).
+    fn push_logcat_context(&mut self, ctx: Option<&Invocation>, status_message: Option<String>) {
+        self.ensure_loaded(ctx);
+        let msg = self.build_logcat_context(status_message);
+        let _ = logcat_bridge::post_logcat_message(&msg);
+    }
+
+    /// Handles `ViewEvent::Message` JSON commands sent from `web/logcat/app.js`.
+    fn handle_logcat_web_message(
+        &mut self,
+        raw: &str,
+        ctx: &Invocation,
+    ) -> Result<(), Error> {
+        let msg = match logcat_bridge::parse_web_message(raw) {
+            Ok(parsed) => parsed,
+            Err(_) => return Ok(()),
+        };
+        self.ensure_loaded(Some(ctx));
+
+        match msg {
+            WebToHostMsg::Ready => {
+                if !self.devices_loaded || self.cached_devices.is_empty() {
+                    let _ = self.refresh_devices_inner(Some(ctx));
+                }
+                let payload = self.build_logcat_context(None);
+                let _ = logcat_bridge::post_logcat_message(&payload);
+            }
+            WebToHostMsg::RefreshContext => {
+                let _ = self.refresh_devices_inner(Some(ctx));
+                let payload = self.build_logcat_context(Some("Refreshed devices & PID".into()));
+                let _ = logcat_bridge::post_logcat_message(&payload);
+            }
+            WebToHostMsg::SwitchDevice { serial } => {
+                if validate_serial(&serial).is_ok() {
+                    self.set_active_device(&serial);
+                } else {
+                    let _ = logcat_bridge::post_logcat_message(&HostToWebMsg::Notice {
+                        level: "error".into(),
+                        message: format!("Invalid device serial: {serial}"),
+                    });
+                }
+            }
+            WebToHostMsg::RefreshPid { .. } => {
+                let payload = self.build_logcat_context(None);
+                let _ = logcat_bridge::post_logcat_message(&payload);
+            }
+            WebToHostMsg::StartApp {
+                serial,
+                package_name,
+            } => {
+                let target_serial = serial
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or(self.state.active_device_serial.as_deref())
+                    .map(str::to_owned);
+                let target_app = self.resolve_target_app();
+                let target_pkg = package_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| target_app.as_ref().map(|t| t.application_id.clone()));
+
+                let (Some(dev_serial), Some(pkg)) = (target_serial, target_pkg) else {
+                    let _ = logcat_bridge::post_logcat_message(&HostToWebMsg::Notice {
+                        level: "warn".into(),
+                        message: "No active device or Android package configured.".into(),
+                    });
+                    return Ok(());
+                };
+
+                let launcher = target_app.as_ref().and_then(|t| t.launcher_activity.as_deref());
+                match actions::start_app(&dev_serial, &pkg, launcher) {
+                    Ok(_) => {
+                        let pid = logcat_bridge::poll_app_pid(&dev_serial, &pkg, 6);
+                        let notice = match &pid {
+                            Some(p) => format!("Started {pkg} (PID {p})"),
+                            None => format!("Started {pkg}; waiting for PID…"),
+                        };
+                        let payload = self.build_logcat_context(Some(notice));
+                        let _ = logcat_bridge::post_logcat_message(&payload);
+                    }
+                    Err(err) => {
+                        let _ = logcat_bridge::post_logcat_message(&HostToWebMsg::Notice {
+                            level: "error".into(),
+                            message: err.to_string(),
+                        });
+                    }
+                }
+            }
+            WebToHostMsg::ClearDeviceLogcat { serial } => {
+                let target_serial = serial
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or(self.state.active_device_serial.as_deref())
+                    .map(str::to_owned);
+                let Some(dev_serial) = target_serial else {
+                    let _ = logcat_bridge::post_logcat_message(&HostToWebMsg::Notice {
+                        level: "warn".into(),
+                        message: "No active device selected to clear Logcat.".into(),
+                    });
+                    return Ok(());
+                };
+                match logcat_bridge::clear_device_logcat(&dev_serial) {
+                    Ok(()) => {
+                        let _ = logcat_bridge::post_logcat_message(&HostToWebMsg::ClearConfirmed {
+                            serial: dev_serial,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = logcat_bridge::post_logcat_message(&HostToWebMsg::Notice {
+                            level: "error".into(),
+                            message: err.to_string(),
+                        });
+                    }
+                }
+            }
+            WebToHostMsg::JumpToSource {
+                class_name,
+                file_name,
+                line,
+            } => {
+                let workspace = ctx
+                    .project()
+                    .or_else(host::invoking_project)
+                    .or_else(|| host::projects().ok().and_then(|mut l| l.drain(..).next()));
+                let resolved = workspace.as_ref().and_then(|proj| {
+                    project::resolve_source_location(
+                        proj,
+                        self.cached_project.as_ref(),
+                        &class_name,
+                        &file_name,
+                    )
+                });
+                match resolved {
+                    Some(rel_path) => {
+                        let target_line = line.max(1);
+                        match host::open_location(&rel_path, target_line, 1) {
+                            Ok(()) => {
+                                let _ = logcat_bridge::post_logcat_message(
+                                    &HostToWebMsg::SourceResolved {
+                                        ok: true,
+                                        message: None,
+                                        path: Some(rel_path),
+                                        line: Some(target_line),
+                                    },
+                                );
+                            }
+                            Err(err) => {
+                                let _ = logcat_bridge::post_logcat_message(
+                                    &HostToWebMsg::SourceResolved {
+                                        ok: false,
+                                        message: Some(format!("Failed to open {rel_path}: {err}")),
+                                        path: Some(rel_path),
+                                        line: Some(target_line),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    None => {
+                        let _ =
+                            logcat_bridge::post_logcat_message(&HostToWebMsg::SourceResolved {
+                                ok: false,
+                                message: Some(format!(
+                                    "'{file_name}' ({class_name}) is outside this workspace (Android SDK or external dependency)."
+                                )),
+                                path: None,
+                                line: None,
+                            });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn cmd_open_logcat_preset(
         &mut self,
         explicit_serial: Option<&str>,
@@ -1121,26 +1462,13 @@ impl AndroidOToolkit {
     }
 
     fn cmd_open_logcat_default(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
-        let dev = self.resolve_active_device(ctx)?;
-        let settings = state::read_plugin_settings(&self.state.scrcpy_options);
-        let app = self.resolve_target_app();
-        let msg = if let Some(target) = app {
-            // Default to filtering the active Android package (Android Studio behavior).
-            logcat_bridge::open_logcat_preset(
-                &dev,
-                LogcatPreset::AppOnly,
-                Some(&target.application_id),
-                target.launcher_activity.as_deref(),
-                &settings.logcat_default_level,
-            )?
-        } else {
-            logcat_bridge::open_logcat_interactive(
-                &dev,
-                None,
-                None,
-                &settings.logcat_default_level,
-            )?
-        };
+        self.ensure_loaded(ctx);
+        if !self.devices_loaded || self.cached_devices.is_empty() {
+            let _ = self.refresh_devices_inner(ctx);
+        }
+        let _ = host::reveal_view(VIEW_LOGCAT);
+        self.push_logcat_context(ctx, None);
+        let msg = "Opened Android Logcat panel".to_owned();
         self.last_status = msg.clone();
         host::refresh_view(VIEW_DEVICES);
         Ok(msg)
@@ -1170,6 +1498,7 @@ impl AndroidOToolkit {
             "adb.quick-menu" => self.cmd_quick_menu(ctx),
             "devices.refresh" => self.refresh_devices(Some(ctx)),
             "devices.select" => self.cmd_select_device(Some(ctx)),
+            "emulator.launch" => self.cmd_launch_emulator(Some(ctx)),
             "wifi.connect-usb" => self.cmd_wifi_connect_usb(None, Some(ctx)),
             "wifi.pair" => self.cmd_wifi_pair(Some(ctx)),
             "app.build-and-run" => self.cmd_build_and_run(Some(ctx)),
@@ -1213,6 +1542,19 @@ impl AndroidOToolkit {
         ) {
             Ok(summary) => {
                 self.last_status = summary;
+                if let Some(pkg) = self
+                    .state
+                    .target_override
+                    .as_ref()
+                    .and_then(|o| o.application_id.as_deref())
+                    .or(pipeline.variant.application_id.as_deref())
+                {
+                    let _ = logcat_bridge::poll_app_pid(&pipeline.device_serial, pkg, 6);
+                }
+                if pipeline.auto_open_logcat {
+                    let _ = host::reveal_view(VIEW_LOGCAT);
+                }
+                self.push_logcat_context(Some(ctx), None);
             }
             Err(Error::Cancelled) => {
                 self.last_status = "APK deployment cancelled".into();
@@ -1371,7 +1713,7 @@ impl Plugin for AndroidOToolkit {
                 variant,
                 device_serial: device.serial,
                 launcher_activity: module.launcher_activity,
-                auto_open_logcat: false,
+                auto_open_logcat: true,
             };
             self.execute_deploy_pipeline(pipeline, ctx);
         }
@@ -1437,6 +1779,12 @@ impl Views for AndroidOToolkit {
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        if view == VIEW_LOGCAT {
+            if let ViewEvent::Message(raw) = event {
+                self.handle_logcat_web_message(&raw, ctx)?;
+            }
+            return Ok(());
+        }
         if view != VIEW_DEVICES {
             return Ok(());
         }
@@ -1475,6 +1823,9 @@ impl Views for AndroidOToolkit {
                     }
                     TreeAction::RefreshDevices => {
                         let _ = self.refresh_devices(Some(ctx))?;
+                    }
+                    TreeAction::LaunchEmulator => {
+                        let _ = self.cmd_launch_emulator(Some(ctx))?;
                     }
                     TreeAction::SelectDevice(serial) => {
                         self.ensure_loaded(Some(ctx));
@@ -2051,5 +2402,148 @@ mod tests {
         assert!(mock.process_runs().iter().any(|r| {
             r.args == ["-s", "3A121FDH300012", "install", "-r", "-t", "/work/demo/app-release.apk"]
         }));
+    }
+
+    #[test]
+    fn logcat_webview_bridge_pushes_context_clears_buffer_and_jumps_to_source() {
+        let mock = MockHost::install().with_capabilities(&[
+            "project.read",
+            "storage",
+            "process:adb",
+        ]);
+        mock.add_file("settings.gradle.kts", "include(\":app\")");
+        mock.add_file(
+            "app/build.gradle.kts",
+            r#"
+plugins { id("com.android.application") }
+android {
+    namespace = "com.owliao.m0sample"
+    defaultConfig { applicationId = "com.owliao.m0sample" }
+    buildTypes { debug { applicationIdSuffix = ".debug" } }
+}
+"#,
+        );
+        mock.add_file(
+            "app/src/main/java/com/owliao/m0sample/MainActivity.kt",
+            "package com.owliao.m0sample\nclass MainActivity {}\n",
+        );
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\nemulator-5554 device model:sdk_gphone64_arm64\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            if args.iter().any(|a| a == "pidof") {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "3447\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            if args.ends_with(&["logcat".into(), "-c".into()]) {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput::default())
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        // 1. WebView sends ready -> plugin pushes context with device, packageName, pid, namespace
+        plugin
+            .handle(VIEW_LOGCAT, ViewEvent::Message(r#"{"type":"ready"}"#.into()), &inv)
+            .expect("handle ready");
+
+        // 2. WebView requests clearDeviceLogcat -> runs `adb -s emulator-5554 logcat -c`
+        plugin
+            .handle(
+                VIEW_LOGCAT,
+                ViewEvent::Message(
+                    r#"{"type":"clearDeviceLogcat","serial":"emulator-5554"}"#.into(),
+                ),
+                &inv,
+            )
+            .expect("handle clear");
+        assert!(
+            mock.process_runs()
+                .iter()
+                .any(|r| r.args == ["-s", "emulator-5554", "logcat", "-c"])
+        );
+
+        // 3. WebView clicks Kotlin inner/lambda stacktrace frame -> resolves exact workspace path
+        let resolved = project::resolve_source_location(
+            &inv.project().expect("project"),
+            plugin.cached_project.as_ref(),
+            "com.owliao.m0sample.MainActivity$onCreate$1",
+            "MainActivity.kt",
+        );
+        assert_eq!(
+            resolved.as_deref(),
+            Some("app/src/main/java/com/owliao/m0sample/MainActivity.kt")
+        );
+
+        // External framework class returns None cleanly
+        let external = project::resolve_source_location(
+            &inv.project().expect("project"),
+            plugin.cached_project.as_ref(),
+            "android.app.Activity",
+            "Activity.java",
+        );
+        assert_eq!(external, None);
+
+        // End-to-end jumpToSource event completes without error
+        plugin
+            .handle(
+                VIEW_LOGCAT,
+                ViewEvent::Message(
+                    r#"{"type":"jumpToSource","className":"com.owliao.m0sample.MainActivity$onCreate$1","fileName":"MainActivity.kt","line":42}"#
+                        .into(),
+                ),
+                &inv,
+            )
+            .expect("handle jumpToSource");
+    }
+
+    #[test]
+    fn emulator_launch_command_lists_avds_and_opens_terminal_session() {
+        let mock = MockHost::install().with_capabilities(&[
+            "project.read",
+            "storage",
+            "process:adb",
+            "process:emulator",
+        ]);
+        mock.on_process("emulator", |args, _| {
+            assert_eq!(args, &["-list-avds"]);
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "Medium_Phone_API_37.0\n".into(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        let msg = plugin
+            .run_command("emulator.launch", &inv, None)
+            .expect("emulator.launch")
+            .expect("some");
+        assert!(msg.contains("Medium_Phone_API_37.0"));
+        assert!(
+            mock.finish_terminal("android-emulator-medium_phone_api_37.0")
+                .is_some()
+        );
     }
 }

@@ -1,12 +1,142 @@
 use openidea_plugin::host::{self, Command};
 use openidea_plugin::{Error, NotificationLevel, PickItem};
+use serde::{Deserialize, Serialize};
 
 use crate::adb::{actions, run_adb_for_device_raw};
 use crate::error::{OToolkitError, diagnose_host_error};
 use crate::models::Device;
 use crate::validation::{validate_package_name, validate_serial};
 
-/// M2 Logcat presets (`DEVELOPMENT_PLAN.md` Step 3.2).
+/// Persistent bottom WebView ID declared in `plugin.toml` (`M3`, `v0.3.0`).
+pub const VIEW_LOGCAT: &str = "android.logcat";
+
+/// Device option serialized to the `android.logcat` WebView toolbar selector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogcatDeviceOption {
+    pub serial: String,
+    pub name: String,
+    pub transport: String,
+    pub online: bool,
+}
+
+impl LogcatDeviceOption {
+    pub fn from_device(dev: &Device) -> Self {
+        Self {
+            serial: dev.serial.clone(),
+            name: dev.display_name().to_owned(),
+            transport: dev.transport_label().to_owned(),
+            online: dev.state.is_online(),
+        }
+    }
+}
+
+/// Messages pushed from WASM -> `web/logcat/app.js` via `host::post_view_message`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum HostToWebMsg {
+    #[serde(rename_all = "camelCase")]
+    Context {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        serial: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        package_name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pid: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        namespace: Option<String>,
+        max_lines: usize,
+        default_level: String,
+        devices: Vec<LogcatDeviceOption>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status_message: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ClearConfirmed { serial: String },
+    #[serde(rename_all = "camelCase")]
+    SourceResolved {
+        ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Notice { level: String, message: String },
+}
+
+/// Messages sent from `web/logcat/app.js` -> WASM via `window.openidea.postMessage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum WebToHostMsg {
+    Ready,
+    RefreshContext,
+    #[serde(rename_all = "camelCase")]
+    SwitchDevice { serial: String },
+    #[serde(rename_all = "camelCase")]
+    RefreshPid {
+        #[serde(default)]
+        serial: Option<String>,
+        #[serde(default)]
+        package_name: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    StartApp {
+        #[serde(default)]
+        serial: Option<String>,
+        #[serde(default)]
+        package_name: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ClearDeviceLogcat {
+        #[serde(default)]
+        serial: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    JumpToSource {
+        class_name: String,
+        file_name: String,
+        line: u32,
+    },
+}
+
+/// Parses an incoming JSON string from the `android.logcat` WebView.
+pub fn parse_web_message(raw: &str) -> Result<WebToHostMsg, serde_json::Error> {
+    serde_json::from_str(raw)
+}
+
+/// Sends a structured [`HostToWebMsg`] to the `android.logcat` WebView.
+pub fn post_logcat_message(msg: &HostToWebMsg) -> Result<(), Error> {
+    let encoded = serde_json::to_string(msg)
+        .map_err(|err| Error::Failed(format!("Failed to serialize Logcat message: {err}")))?;
+    host::post_view_message(VIEW_LOGCAT, &encoded)
+}
+
+/// Clears the device's Android logcat ring buffers (`adb -s <serial> logcat -c`).
+pub fn clear_device_logcat(serial: &str) -> Result<(), OToolkitError> {
+    let valid_serial = validate_serial(serial)?;
+    let out = run_adb_for_device_raw(valid_serial, &["logcat", "-c"])?;
+    if out.status == Some(0) {
+        return Ok(());
+    }
+    let detail = if !out.stderr.trim().is_empty() {
+        out.stderr.trim().to_owned()
+    } else {
+        out.stdout.trim().to_owned()
+    };
+    Err(OToolkitError::AdbFailed {
+        subcommand: "logcat -c".into(),
+        exit_code: out.status.unwrap_or(-1),
+        stderr: detail,
+        recovery: None,
+    })
+}
+
+/// M2/M3 Terminal Logcat presets (`DEVELOPMENT_PLAN.md` Step 3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogcatPreset {
     /// Filter by current app's PID (`pidof -s <pkg>`).
@@ -108,8 +238,11 @@ pub fn open_logcat_preset(
                     label
                 } else {
                     let choices = [
-                        PickItem::new("start_and_attach", &format!("▶ Start {valid_pkg} & Attach Logcat"))
-                            .description("Launch the app first so Logcat filters strictly by its PID"),
+                        PickItem::new(
+                            "start_and_attach",
+                            &format!("▶ Start {valid_pkg} & Attach Logcat"),
+                        )
+                        .description("Launch the app first so Logcat filters strictly by its PID"),
                         PickItem::new("all", "🪵 Show All Device Logs (Unfiltered)")
                             .description("Open full device Logcat without PID filter"),
                     ];
@@ -208,7 +341,8 @@ pub fn open_logcat_interactive(
             .description("Inspect native/Java crash ring buffer"),
     ];
 
-    let Some(choice) = host::pick(&format!("Open Logcat · {}", device.display_name()), &items)? else {
+    let Some(choice) = host::pick(&format!("Open Logcat · {}", device.display_name()), &items)?
+    else {
         return Err(Error::Cancelled);
     };
 
@@ -232,8 +366,11 @@ fn normalize_level_filter(level: &str) -> Option<String> {
     }
 }
 
-fn query_app_pid(serial: &str, package: &str) -> Option<String> {
-    let out = run_adb_for_device_raw(serial, &["shell", "pidof", "-s", package]).ok()?;
+/// Queries the running process ID of `package` on `serial` via `adb shell pidof -s <pkg>`.
+pub fn query_app_pid(serial: &str, package: &str) -> Option<String> {
+    let valid_serial = validate_serial(serial).ok()?;
+    let valid_pkg = validate_package_name(package).ok()?;
+    let out = run_adb_for_device_raw(valid_serial, &["shell", "pidof", "-s", valid_pkg]).ok()?;
     if out.status != Some(0) {
         return None;
     }
@@ -245,7 +382,8 @@ fn query_app_pid(serial: &str, package: &str) -> Option<String> {
     }
 }
 
-fn poll_app_pid(serial: &str, package: &str, attempts: usize) -> Option<String> {
+/// Polls `pidof -s <pkg>` up to `attempts` times right after launching an app.
+pub fn poll_app_pid(serial: &str, package: &str, attempts: usize) -> Option<String> {
     for _ in 0..attempts {
         if let Some(pid) = query_app_pid(serial, package) {
             return Some(pid);
@@ -307,6 +445,57 @@ mod tests {
         let crash =
             build_logcat_args("emulator-5554", LogcatPreset::CrashBuffer, None, "D").expect("crash");
         assert!(crash.ends_with(&["-b".into(), "crash".into()]));
+    }
+
+    #[test]
+    fn webview_protocol_json_roundtrip_matches_camel_case_contract() {
+        let ready = parse_web_message(r#"{"type":"ready"}"#).expect("parse ready");
+        assert_eq!(ready, WebToHostMsg::Ready);
+
+        let jump = parse_web_message(
+            r#"{"type":"jumpToSource","className":"com.example.MainActivity$1","fileName":"MainActivity.kt","line":42}"#,
+        )
+        .expect("parse jumpToSource");
+        assert_eq!(
+            jump,
+            WebToHostMsg::JumpToSource {
+                class_name: "com.example.MainActivity$1".into(),
+                file_name: "MainActivity.kt".into(),
+                line: 42,
+            }
+        );
+
+        let ctx = HostToWebMsg::Context {
+            serial: Some("emulator-5554".into()),
+            model: Some("Pixel API 37".into()),
+            package_name: Some("com.example.demo.debug".into()),
+            pid: Some("4242".into()),
+            namespace: Some("com.example.demo".into()),
+            max_lines: 10_000,
+            default_level: "D".into(),
+            devices: vec![LogcatDeviceOption::from_device(&sample_device())],
+            status_message: None,
+        };
+        let encoded = serde_json::to_string(&ctx).expect("encode context");
+        assert!(encoded.contains(r#""type":"context""#));
+        assert!(encoded.contains(r#""packageName":"com.example.demo.debug""#));
+        assert!(encoded.contains(r#""maxLines":10000"#));
+        assert!(encoded.contains(r#""defaultLevel":"D""#));
+    }
+
+    #[test]
+    fn clear_device_logcat_runs_validated_adb_command() {
+        let mock = MockHost::install().with_capabilities(&["process:adb"]);
+        mock.on_process("adb", |args, _| {
+            assert_eq!(args, &["-s", "emulator-5554", "logcat", "-c"]);
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        });
+        clear_device_logcat("emulator-5554").expect("clear logcat");
+        assert!(clear_device_logcat("--bad").is_err());
     }
 
     #[test]

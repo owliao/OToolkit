@@ -21,6 +21,8 @@ pub const SECTION_RECENT: &str = "section:recent";
 pub const HINT_LOAD_DEVICES: &str = "hint:load_devices";
 pub const HINT_NO_DEVICES: &str = "hint:no_devices";
 pub const HINT_NO_RECENT: &str = "hint:no_recent";
+/// Device section action to launch an Android Virtual Device (AVD).
+pub const ACT_LAUNCH_EMULATOR: &str = "act:launch_emulator";
 
 /// Per-device child action identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +125,7 @@ impl AppActionKind {
 pub enum TreeAction {
     EnvWarning,
     RefreshDevices,
+    LaunchEmulator,
     SelectDevice(String),
     DeviceAction {
         serial: String,
@@ -168,6 +171,9 @@ pub fn parse_tree_key(key: &str) -> Option<TreeAction> {
     }
     if key == HINT_LOAD_DEVICES || key == HINT_NO_DEVICES {
         return Some(TreeAction::RefreshDevices);
+    }
+    if key == ACT_LAUNCH_EMULATOR {
+        return Some(TreeAction::LaunchEmulator);
     }
     if let Some(serial) = key.strip_prefix("dev:") {
         if !serial.is_empty() {
@@ -263,6 +269,11 @@ pub fn render_device_tree(snapshot: &DeviceTreeSnapshot<'_>) -> View {
                 push_device_subtree(&mut items, dev, snapshot.active_serial, snapshot.expanded_nodes);
             }
         }
+        items.push(
+            TreeItem::new(ACT_LAUNCH_EMULATOR, "▶ Launch AVD Emulator…")
+                .parent(SECTION_DEVICES)
+                .detail("Android Emulator"),
+        );
     }
 
     // 3. Target App & ADB Idea actions section.

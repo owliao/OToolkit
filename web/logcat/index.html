@@ -1,200 +1,104 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <title>Android Logcat (M0 Spike)</title>
-  <style>
-    :root {
-      box-sizing: border-box;
-    }
-    *, *::before, *::after {
-      box-sizing: inherit;
-    }
-    body {
-      margin: 0;
-      display: flex;
-      flex-direction: column;
-      height: 100vh;
-      background: var(--openidea-bg, #1e1f22);
-      color: var(--openidea-fg, #bcbec4);
-      font-family: var(--openidea-font-ui, system-ui, sans-serif);
-      font-size: var(--openidea-font-size, 12px);
-    }
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 10px;
-      background: var(--openidea-bg-elevated, #2b2d30);
-      border-bottom: 1px solid var(--openidea-border, #393b40);
-      flex-shrink: 0;
-    }
-    .toolbar button {
-      background: var(--openidea-bg-input, #2b2d30);
-      color: var(--openidea-fg, #bcbec4);
-      border: 1px solid var(--openidea-border, #4e5157);
-      border-radius: 4px;
-      padding: 4px 10px;
-      cursor: pointer;
-      font: inherit;
-    }
-    .toolbar button.primary {
-      background: var(--openidea-accent, #3574f0);
-      color: var(--openidea-fg-on-accent, #ffffff);
-      border-color: transparent;
-    }
-    .toolbar .meta {
-      color: var(--openidea-fg-muted, #868a91);
-      margin-left: auto;
-      font-family: var(--openidea-font-mono, monospace);
-    }
-    #log-output {
-      flex: 1;
-      margin: 0;
-      padding: 8px 10px;
-      overflow: auto;
-      font-family: var(--openidea-font-mono, monospace);
-      font-size: 12px;
-      line-height: 20px;
-      white-space: pre;
-      user-select: text;
-    }
-  </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Android Logcat</title>
+  <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <div class="toolbar">
-    <button id="btn-start" class="primary">Start Logcat PTY</button>
-    <button id="btn-stop">Stop</button>
-    <button id="btn-clear">Clear</button>
-    <span id="status" class="meta">Idle (v2 · -T 100)</span>
+  <div id="app" class="logcat-root">
+    <!-- Single-line Android Studio / BetterLogcat Toolbar -->
+    <header class="toolbar" role="toolbar" aria-label="Android Logcat Controls">
+      <div class="toolbar-group">
+        <select id="deviceSelect" class="control select-device mono" aria-label="Android Device" title="Select connected Android device">
+          <option value="">No devices</option>
+        </select>
+        <button id="refreshCtxBtn" class="icon-btn" type="button" title="Refresh devices &amp; active app PID" aria-label="Refresh devices and PID">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
+        <span id="logCountBadge" class="badge mono tabular" title="Visible / Buffered log entries">0</span>
+      </div>
+
+      <div class="toolbar-group">
+        <button id="appOnlyBtn" class="pill-toggle active" type="button" title="Filter logs strictly by current project app PID (package:mine)">
+          <span id="appOnlyDot" class="dot dot-idle"></span>
+          <span id="appOnlyLabel" class="mono">package:mine</span>
+          <span id="appPidLabel" class="muted mono tabular"></span>
+        </button>
+        <button id="startAppBtn" class="btn-inline hidden" type="button" title="Start app and attach its PID to Logcat">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <span>Start App</span>
+        </button>
+      </div>
+
+      <div id="searchBox" class="search-box">
+        <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input
+          id="filterInput"
+          class="mono"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="tag:OkHttp  -tag:Choreographer  level:W  pid:1234  /regex/  keyword..."
+          aria-label="Filter Logcat"
+        />
+        <button id="clearQueryBtn" class="clear-inline hidden" type="button" title="Clear filter query" aria-label="Clear filter query">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+        <button id="caseToggleBtn" class="lvl-chip mono" type="button" title="Match Case (Cc)">Cc</button>
+      </div>
+
+      <div class="lvl-chips mono" role="group" aria-label="Minimum log level">
+        <button data-lvl="V" class="lvl-chip" type="button" title="Verbose and above">V+</button>
+        <button data-lvl="D" class="lvl-chip active" type="button" title="Debug and above">D+</button>
+        <button data-lvl="I" class="lvl-chip" type="button" title="Info and above">I+</button>
+        <button data-lvl="W" class="lvl-chip" type="button" title="Warn and above">W+</button>
+        <button data-lvl="E" class="lvl-chip" type="button" title="Error &amp; Fatal only">E</button>
+      </div>
+
+      <div class="toolbar-group toolbar-actions">
+        <button id="pauseBtn" class="icon-btn" type="button" title="Pause / Resume auto-scroll" aria-label="Pause auto-scroll">
+          <svg id="pauseIcon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+        </button>
+        <button id="clearViewBtn" class="icon-btn" type="button" title="Clear log view buffer" aria-label="Clear log view">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+        </button>
+        <button id="clearDeviceBtn" class="icon-btn" type="button" title="Clear device logcat buffer (adb logcat -c)" aria-label="Clear device logcat buffer">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>
+        </button>
+        <button id="exportBtn" class="icon-btn" type="button" title="Export visible logs to .log file" aria-label="Export logs">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Fixed-Height Virtual Scroll Viewport -->
+    <main id="viewport" class="log-viewport mono" role="log" aria-live="off" tabindex="0">
+      <div id="spacer" class="log-spacer">
+        <div id="rowsLayer" class="log-rows"></div>
+      </div>
+      <div id="emptyState" class="empty-state">
+        <div id="emptyTitle" class="empty-title">Connecting to Android OToolkit…</div>
+        <div id="emptyHint" class="empty-hint">Waiting for an online Android device or emulator.</div>
+      </div>
+    </main>
+
+    <!-- Compact Status Bar -->
+    <footer class="status-bar">
+      <div class="status-left">
+        <span id="streamDot" class="dot dot-idle"></span>
+        <span id="streamStatus">Idle</span>
+        <span id="filterError" class="status-error hidden"></span>
+      </div>
+      <div class="status-right mono tabular">
+        <span id="bufferStats">0 / 0 (cap 10000)</span>
+      </div>
+    </footer>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
-  <pre id="log-output" aria-live="polite"></pre>
 
-  <script>
-    (function () {
-      const MAX_LINES = 2000;
-      const outputEl = document.getElementById('log-output');
-      const statusEl = document.getElementById('status');
-      const btnStart = document.getElementById('btn-start');
-      const btnStop = document.getElementById('btn-stop');
-      const btnClear = document.getElementById('btn-clear');
-
-      let activeSerial = '';
-      let activeArgs = null;
-      let sessionCounter = 0;
-      let sessionId = 'otoolkit-logcat-1';
-      let running = false;
-      let lineCount = 0;
-      let pendingBuffer = '';
-      let lines = [];
-      let dirty = false;
-
-      function sendPty(op, extra) {
-        openidea.postMessage(JSON.stringify(Object.assign({ op: op, sessionId: sessionId }, extra || {})));
-      }
-
-      function setStatus(text) {
-        statusEl.textContent = text;
-      }
-
-      function startLogcat(serial, customArgs) {
-        if (running) {
-          sendPty('pty-kill');
-          running = false;
-        }
-        sessionCounter++;
-        sessionId = 'otoolkit-logcat-' + sessionCounter;
-        const args = Array.isArray(customArgs) && customArgs.length > 0
-          ? customArgs.slice()
-          : (serial ? ['-s', serial] : []).concat(['logcat', '-v', 'threadtime', '-T', '100']);
-        lines = [];
-        pendingBuffer = '';
-        lineCount = 0;
-        outputEl.textContent = '';
-        running = true;
-        setStatus('Streaming v2 (' + (serial || 'default') + ' · -T 100) · 0 lines');
-        sendPty('pty-spawn', { program: 'adb', args: args, cols: 160, rows: 40 });
-      }
-
-      function stopLogcat() {
-        if (running) {
-          sendPty('pty-kill');
-          running = false;
-          setStatus('Stopped · ' + lineCount + ' lines');
-        }
-      }
-
-      setInterval(function () {
-        if (!dirty) return;
-        dirty = false;
-        outputEl.textContent = lines.join('\n');
-        outputEl.scrollTop = outputEl.scrollHeight;
-        setStatus((running ? 'Streaming' : 'Stopped') + ' (' + (activeSerial || 'default') + ') · ' + lineCount + ' lines');
-      }, 100);
-
-      openidea.onMessage(function (raw) {
-        let msg;
-        try {
-          msg = JSON.parse(raw);
-        } catch (_) {
-          return;
-        }
-
-        if (msg.op === 'pty-data') {
-          // Acknowledge immediately to prevent exceeding OpenIDEA's 256 KiB pending output cap.
-          sendPty('pty-ack', { sequence: msg.sequence });
-          const text = (pendingBuffer + String(msg.data || '')).replace(/\r/g, '');
-          const parts = text.split('\n');
-          pendingBuffer = parts.pop() || '';
-          for (let i = 0; i < parts.length; i++) {
-            if (parts[i].length === 0) continue;
-            lines.push(parts[i]);
-            lineCount++;
-          }
-          if (lines.length > MAX_LINES) {
-            lines = lines.slice(lines.length - MAX_LINES);
-          }
-          dirty = true;
-          return;
-        }
-
-        if (msg.op === 'pty-error') {
-          running = false;
-          lines.push('[PTY ERROR] ' + String(msg.error || 'unknown'));
-          dirty = true;
-          return;
-        }
-
-        if (msg.op === 'pty-exit') {
-          running = false;
-          lines.push('[PTY EXIT] code=' + String(msg.exitCode));
-          dirty = true;
-          return;
-        }
-
-        if (msg.type === 'context') {
-          activeSerial = msg.serial || '';
-          activeArgs = Array.isArray(msg.args) ? msg.args : null;
-          startLogcat(activeSerial, activeArgs);
-        }
-      });
-
-      btnStart.addEventListener('click', function () {
-        startLogcat(activeSerial, activeArgs);
-      });
-      btnStop.addEventListener('click', stopLogcat);
-      btnClear.addEventListener('click', function () {
-        lines = [];
-        pendingBuffer = '';
-        lineCount = 0;
-        outputEl.textContent = '';
-        setStatus((running ? 'Streaming' : 'Idle') + ' · 0 lines');
-      });
-      window.addEventListener('beforeunload', stopLogcat);
-
-      // Signal readiness to WASM plugin
-      openidea.postMessage(JSON.stringify({ type: 'ready' }));
-    })();
-  </script>
+  <script src="./app.js"></script>
 </body>
 </html>

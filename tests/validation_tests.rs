@@ -1,8 +1,9 @@
 use openidea_android_otoolkit::error::OToolkitError;
 use openidea_android_otoolkit::validation::{
-    shell_escape_posix, validate_activity_name, validate_apk_path, validate_deep_link,
-    validate_package_name, validate_pairing_code, validate_permission_name, validate_relative_dir,
-    validate_scrcpy_bit_rate, validate_serial, validate_wifi_endpoint,
+    shell_escape_posix, validate_activity_name, validate_apk_path, validate_avd_name,
+    validate_deep_link, validate_jvm_class_name, validate_package_name, validate_pairing_code,
+    validate_permission_name, validate_relative_dir, validate_scrcpy_bit_rate, validate_serial,
+    validate_source_file_name, validate_wifi_endpoint,
 };
 
 #[test]
@@ -228,5 +229,42 @@ fn validate_activity_permission_bitrate_and_relative_dir() {
     );
     for bad in ["", "-r.apk", "/tmp/file.zip", "/tmp/a\nb.apk"] {
         assert!(validate_apk_path(bad).is_err(), "expected apk '{bad}' rejected");
+    }
+}
+
+#[test]
+fn validate_avd_name_and_source_frame_validators() {
+    assert_eq!(
+        validate_avd_name("Medium_Phone_API_37.0").unwrap(),
+        "Medium_Phone_API_37.0"
+    );
+    assert_eq!(
+        validate_avd_name("Pixel-8-Pro_35").unwrap(),
+        "Pixel-8-Pro_35"
+    );
+    for bad in ["", "-avd", "bad name", "avd;rm", "../escape", "avd\nline"] {
+        assert!(validate_avd_name(bad).is_err(), "expected avd '{bad}' rejected");
+    }
+
+    assert_eq!(
+        validate_jvm_class_name("com.owliao.m0sample.MainActivity$onCreate$1").unwrap(),
+        "com.owliao.m0sample.MainActivity$onCreate$1"
+    );
+    assert!(validate_jvm_class_name("-bad").is_err());
+    assert!(validate_jvm_class_name("com/example/Foo").is_err());
+
+    assert_eq!(
+        validate_source_file_name("MainActivity.kt").unwrap(),
+        "MainActivity.kt"
+    );
+    assert_eq!(
+        validate_source_file_name("LegacyHelper.java").unwrap(),
+        "LegacyHelper.java"
+    );
+    for bad in ["", "../MainActivity.kt", "sub/MainActivity.kt", "notes.txt", "a\\b.kt"] {
+        assert!(
+            validate_source_file_name(bad).is_err(),
+            "expected source file '{bad}' rejected"
+        );
     }
 }
