@@ -160,3 +160,42 @@ Implemented OpenIDEA host adapters, per-project FNV-1a storage & LRU state machi
 ### Next Steps
 
 - Start Phase 3 (M2, Steps 3.1 ~ 3.4): lightweight Gradle Build & Run pipeline, native ProcessLog Logcat presets, .apk context-menu install, and v0.2.0 release
+
+
+## Session 5: Phase 3 (M2): Gradle Run Pipeline, ANSI Logcat, and APK Context Install (v0.2.0)
+<!-- trellis-session: v=2 fp=58fb3c288e8794cc -->
+
+**Date**: 2026-11-28
+**Task**: Phase 3 (M2): Gradle Run Pipeline, ANSI Logcat, and APK Context Install (v0.2.0)
+**Branch**: `main`
+
+### Summary
+
+Implemented and live-verified Phase 3 (M2, v0.2.0): lightweight Gradle Build & Run with RunConfigurations and per-module deduplication, 4-tier APK locator and conflict recovery, ANSI-colored default-package Logcat via open_terminal_session, and projectView.context .apk install.
+
+### Main Changes
+
+- Added src/runner/gradle_run.rs with validate_item_id-compliant android-run.<module>.<variant> RunConfigurations, pending_deploys deduplication, 4-tier APK locator, and shared install_apk_with_recovery.
+- Added src/views/logcat_bridge.rs using host::open_terminal_session with adb logcat -v color,threadtime -T 200, defaulting to active package PID with 1-click Start & Attach when stopped.
+- Added projectView.context apk.install command, fixed duplicate binary hint formatting, and synced .trellis/spec/, README.md, and DEVELOPMENT_PLAN.md.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `8fa99dc` | feat(m2): implement lightweight Gradle Run pipeline, native ProcessLog Logcat presets, and .apk context-menu install (v0.2.0) |
+| `1ac98c8` | docs(spec): sync Phase 3 Gradle Run/APK menu contracts and update progress dashboard |
+| `c3f945a` | fix(m2): comply with OpenIDEA run configuration ID rules and enable ANSI-colored default-package Logcat |
+| `5278b24` | docs(m2): sync OpenIDEA host contracts, README, and progress dashboard |
+
+### Testing
+
+- [OK] cargo test (80 passed, 0 failed), cargo clippy --all-targets -- -D warnings (0 warnings), openidea-plugin build (dist/plugin.wasm 548.9 KiB), openidea-plugin check (ok, 0 warnings), and live OpenIDEA verification on m0-android-sample + emulator-5554.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Begin Phase 4 (M3, v0.3.0): persistent bottom WebView Logcat (web/logcat/) with ring buffer, virtual scroll, level/tag/regex filtering, stacktrace jump-to-source, and AVD Emulator launcher.
