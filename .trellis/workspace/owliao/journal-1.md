@@ -118,3 +118,45 @@ Implemented all pure-Rust M1 core modules (models, error diagnostics, validation
 ### Next Steps
 
 - Start Phase 2 (Steps 2.1 ~ 2.6): state.rs persistence/LRU, lib.rs state machine, ADB execution & Wi-Fi, ADB Idea actions, Scrcpy, and Body::Tree sidebar for v0.1.0 MVP
+
+
+## Session 4: Phase 2: M1 Host Adapter, Device Center & v0.1.0 MVP (Steps 2.1 ~ 2.6)
+<!-- trellis-session: v=2 fp=a0721e7b48f678a9 -->
+
+**Date**: 2026-11-28
+**Task**: Phase 2: M1 Host Adapter, Device Center & v0.1.0 MVP (Steps 2.1 ~ 2.6)
+**Branch**: `main`
+
+### Summary
+
+Implemented OpenIDEA host adapters, per-project FNV-1a storage & LRU state machine, unified ADB executor & Wi-Fi workflows, ADB Idea actions/shell/safe screenshot, Scrcpy terminal runner, zero-blocking Body::Tree sidebar, v0.1.0 manifest/README, and verified on Android 37 AVD.
+
+### Main Changes
+
+- Added src/state.rs (5 host::storage keys, per-project FNV-1a key scoping, Wi-Fi 8 / Deep Link 10 LRU, host::setting_* reader) and src/project/scanner.rs
+- Refactored src/lib.rs into production AndroidOToolkit state machine with cold-start restore, 4-branch resolve_active_device(), and resolve_target_app()
+- Implemented unified ADB executor (src/adb/mod.rs), Wi-Fi USB->5555 & Android 11+ pairing (src/adb/devices.rs), and ADB Idea actions/shell/binary-safe screenshot/ProcessLog Logcat (src/adb/actions.rs)
+- Added src/runner/scrcpy.rs terminal runner and pure zero-I/O src/views/device_tree.rs with Wi-Fi colon-safe rsplit_once(':') routing
+- Cleaned plugin.toml to 19 lowercase kebab-case v0.1.0 commands, wrote README.md, and synced .trellis/spec/rust-plugin/{directory-structure,security-and-adb,wasm-runtime-and-ui}.md + DEVELOPMENT_PLAN.md
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `63c6c21` | feat(m1): implement host adapters, ADB Wi-Fi/actions, Scrcpy, Body::Tree sidebar, and v0.1.0 MVP manifest/docs |
+| `a7813dc` | docs(spec): sync Phase 2 host/storage/tree contracts and update progress dashboard |
+
+### Testing
+
+- [OK] cargo test: 68 passed, 0 failed (42 unit/MockHost + 26 fixtures/validation)
+- [OK] cargo clippy --all-targets -- -D warnings: 0 warnings
+- [OK] openidea-plugin build & openidea-plugin check: ok (dist/plugin.wasm 458.3 KiB, 0 warnings, 19 commands)
+- [OK] Live verification in OpenIDEA against Medium_Phone_API_37.0 AVD passed
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Start Phase 3 (M2, Steps 3.1 ~ 3.4): lightweight Gradle Build & Run pipeline, native ProcessLog Logcat presets, .apk context-menu install, and v0.2.0 release
