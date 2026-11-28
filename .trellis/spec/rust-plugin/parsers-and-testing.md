@@ -55,6 +55,8 @@
 **必跑验证命令**：
 ```bash
 cargo test
+cargo clippy --all-targets -- -D warnings
+openidea-plugin build
 openidea-plugin check
 ```
-（发布前另跑 `openidea-plugin build --release`。）
+（注：`openidea-plugin build` 默认构建 `wasm32-wasip2` Release 产物，不接受 `--release` 参数。）

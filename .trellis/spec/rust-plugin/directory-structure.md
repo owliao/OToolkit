@@ -63,7 +63,7 @@
 - M0 实测约束（OpenIDEA `v0.1.55` / API 1.18，`openidea-plugin check` 强制门禁）：
   - **Command ID 必须全小写**：`[[contributes.commands]]` 的 `id` 仅允许 `[a-z0-9][a-z0-9._-]*`（最长 64），**严禁驼峰命名**（如须用 `adb.quick-menu`、`wifi.connect-usb`，不可用 `adb.quickMenu`）。
   - **Settings 声明**：使用 `[contributes.settings]` 指向 `schema = "settings.schema.json"`（或 `[[contributes.settings.pages]]`），Rust 侧通过 `host::setting*` 读取。
-  - **`.apk` 右键安装入口**：使用 `[[contributes.menus]]`（`menu = "projectView.context"`）配合 `ctx.selected_paths()`，**不可**使用 `FileActions`（`FileActions` 仅用于编辑器 Quick Fix Code Action）。
+  - **`.apk` 右键安装入口**：使用 `[[contributes.menus]]`（`menu = "projectView.context"`、`command = "apk.install"`）配合 `ctx.selected_paths()`（OpenIDEA v0.1.55 客户端无 `resourceExtname` 上下文键，命令侧校验 `.apk` 后缀并在未选中 `.apk` 时退回 `host::pick_file`），**不可**使用 `FileActions`（`FileActions` 仅用于编辑器 Quick Fix Code Action）。
   - **插件私有目录**：默认截屏/临时文件优先写入 `host::fs::plugin_dir()`（`0700` 权限，无需 `fs.*` 或 `project.write` 授权，且 `host::open_location` 可直接打开其内文件）。
   - **禁止提交私钥**：严禁在仓库中提交发布者私钥文件（如 `publisher.key`）。
 

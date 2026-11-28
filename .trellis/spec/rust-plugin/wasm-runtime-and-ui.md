@@ -39,7 +39,7 @@ WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗�
   - **Wi-Fi 序列号冒号防错规则（CRITICAL）**：Wi-Fi 设备序列号本身包含冒号（如 `192.168.1.23:5555`），解码 `dev_act:` 时**必须**先 `strip_prefix("dev_act:")` 再用 `rsplit_once(':')` 拆出 `(serial, action)`，**严禁**使用 `split(':')`：
     - ❌ Wrong：`key.split(':').collect()`（会把 `192.168.1.23:5555:scrcpy` 错拆成 4 段导致路由失效）
     - ✅ Correct：`key.strip_prefix("dev_act:")?.rsplit_once(':')`
-- **App 动作**：`app_act:<switch_target|start|restart|clear_restart|clear|kill|uninstall|permissions|deeplink|layout_bounds>`
+- **App 动作**：`app_act:<switch_target|build_run|start|restart|clear_restart|clear|kill|uninstall|permissions|deeplink|layout_bounds>`
 - **历史快捷项**：`recent_wifi:<index>`、`recent_link:<index>`
 
 ---
@@ -66,8 +66,9 @@ WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗�
   - `AndroidOToolkit.pending_deploys` 以 `module_gradle_path`（如 `":app"`）为键，仅保留该模块**最新一次** `PendingDeployPipeline`（含 `run_id`）。
   - 在 `Plugin::handle_events(&mut self, events: &[Event], ctx: &Invocation)` 中通过 `event.run_exited()` / `event.terminal_exited()` 接收本插件拥有的完成事件（无需 `events` 权限，且跨 WASM 空闲回收仍送达）：
     1. 仅当 `pending_deploys` 中存在匹配该 `run_id` 的记录时才继续，并**立即 `remove`**；旧 `run_id` 退出时静默忽略，防止把旧产物错装到设备。
-    2. 若 `status != Some(0)` 或 `killed/closed == true`，提示构建失败/已取消并中止安装。
-    3. 仅当 `status == Some(0)` 时进入 `find_built_apk()` → `host::begin_task(...)` 执行 `adb install -r -t` → `am start`。
+    2. 顶部 Run 下拉框直接触发的动态配置使用确定性 ID 编码 `android-run::<module_gradle_path>::<variant_name>`（Phase 3 落地）：当 `run_id` 不在 `pending_deploys` 但 `exited.config` 匹配该编码且该模块无更新的 `pending_deploys` 记录时，同样触发链式装包与启动。
+    3. 若 `status != Some(0)` 或 `killed/closed == true`，提示构建失败/已取消并中止安装。
+    4. 仅当 `status == Some(0)` 时进入 `find_built_apk()` → `host::begin_task(...)` 执行 `adb install -r -t`（含 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` / `INSTALL_FAILED_VERSION_DOWNGRADE` 一键恢复）→ `am start`。
 
 ---
 

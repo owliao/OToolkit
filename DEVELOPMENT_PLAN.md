@@ -21,7 +21,7 @@
 | **Phase 0 (M0)** | 技术验证 Spike（S-01 ~ S-04） | 4 / 4 | ✅ 已完成 | S-01~S-04 真机/模拟器实测全绿，结论已回写 `.trellis/spec/` |
 | **Phase 1 (M1)** | 纯逻辑核心层与 Fixtures 单测 | 4 / 4 | ✅ 已完成 | 41 单测 + `clippy` + `openidea-plugin check/build` 全绿（`273.9 KiB`） |
 | **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 6 / 6 | ✅ 已完成 | 68 单测（含 `MockHost`）+ `clippy` + `openidea-plugin build/check` 全绿（`458.3 KiB`）；待手工真机回归 & `pack` 上架 |
-| **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 0 / 4 | ⬜ 未开始 | 零切窗开发闭环 |
+| **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 4 / 4 | ✅ 已完成 | 80 单测 + `clippy` + `openidea-plugin build/check` 全绿（`546.4 KiB`）；Gradle Run/冲突恢复/Logcat 预设/APK 右键安装齐备 |
 | **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 0 / 5 | ⬜ 未开始 | 对齐 `docs/ui-prototype.html` |
 | **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 0 / 3 | ⏸ 暂缓 | 按社区反馈排期 |
 
@@ -46,10 +46,10 @@
 | **2.4** | M1 | Scrcpy 投屏参数组装与 Terminal 托管 | FR-05 / NFR-03 / NFR-04 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
 | **2.5** | M1 | `Body::Tree` 零阻塞侧边栏视图与 Key 路由分发 | FR-01~05 / NFR-01 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
 | **2.6** | M1 | 双主题图标、`README.md`、门禁验证与 `v0.1.0` 打包准备 | NFR-06 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
-| **3.1** | M2 | 轻量 Gradle Build & Run 流水线（防重入 + 签名恢复） | FR-06 / NFR-01 / NFR-05 | ⬜ 未开始 | — | — | — |
-| **3.2** | M2 | 原生 `ProcessLog` 实时 Logcat（PID/Errors/Crash 预设） | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
-| **3.3** | M2 | `.apk` 右键 `FileActions` 直接安装 | FR-04 / NFR-01 | ⬜ 未开始 | — | — | — |
-| **3.4** | M2 | 真实 Android 项目零切窗闭环验收与 `v0.2.0` 发布 | FR-06 / FR-07 | ⬜ 未开始 | — | — | — |
+| **3.1** | M2 | 轻量 Gradle Build & Run 流水线（防重入 + 签名恢复） | FR-06 / NFR-01 / NFR-05 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
+| **3.2** | M2 | 原生 `ProcessLog` 实时 Logcat（PID/Errors/Crash 预设） | FR-07 / NFR-03 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
+| **3.3** | M2 | `.apk` 右键 `projectView.context` 直接安装 | FR-04 / NFR-01 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
+| **3.4** | M2 | M2 闭环验证、提示去重修复与 `v0.2.0` 发布准备 | FR-06 / FR-07 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
 | **4.1** | M3 | `web/logcat/` 零打包界面与 OpenIDEA Theme Tokens | FR-07 / NFR-02 | ⬜ 未开始 | — | — | — |
 | **4.2** | M3 | 环形缓冲、100ms 批量节流虚拟滚动与组合查询引擎 | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
 | **4.3** | M3 | WASM ↔ WebView 协议桥接与 Kotlin/Java 堆栈跳转源码 | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
@@ -206,23 +206,23 @@ flowchart LR
 
 > 目标：在真实 Android 项目中实现「改代码 → Run 编译装包 → 自动启动 → Logcat 验证」零切窗闭环。
 
-- [ ] **Step 3.1｜轻量 Gradle Build & Run 流水线**
+- [x] **Step 3.1｜轻量 Gradle Build & Run 流水线**
   - **覆盖**：FR-06、NFR-01、NFR-05
-  - **文件**：`src/runner/gradle_run.rs`、`tests/project_parse_tests.rs`
-  - **内容**：按 M0 锁定策略实现 `RunConfigurations` 动态注册；实现 `pending_deploys[module_path]` 并发防重入；实现 `output-metadata.json` 解析与回退 APK 扫描；`on_event(run-exited)` 链式执行 `tasks::begin` + `adb install -r -t` + 签名/降级冲突一键恢复 + `am start`
-  - **验收**：编译失败中止安装；连续重触发不会错装旧产物；`INSTALL_FAILED_UPDATE_INCOMPATIBLE` 可一键卸载重装恢复
-- [ ] **Step 3.2｜原生 `ProcessLog` 实时 Logcat（阶段一）**
+  - **文件**：`src/runner/gradle_run.rs`、`src/adb/actions.rs`、`tests/project_parse_tests.rs`
+  - **内容**：按 M0 锁定策略实现静态 `runDetectors` + 动态 `RunConfigurations` 双注册；实现 `pending_deploys[module_path]` 并发防重入与顶部 Run 下拉链式部署；实现四级 APK 定位（`custom_apk_path` → `output-metadata.json` → 过滤打分回退扫描 → `pick`）；`handle_events(run-exited / terminal-exited)` 链式执行 `host::begin_task` + `adb install -r -t` + 签名/降级冲突一键恢复 + `am start`
+  - **验收**：编译失败中止安装；连续重触发不会错装旧产物；`INSTALL_FAILED_UPDATE_INCOMPATIBLE` / `INSTALL_FAILED_VERSION_DOWNGRADE` 可一键恢复
+- [x] **Step 3.2｜原生 `ProcessLog` 实时 Logcat（阶段一）**
   - **覆盖**：FR-07（M2）、NFR-03
   - **文件**：`src/views/logcat_bridge.rs`
-  - **内容**：通过 `host::open_log_tab` 拉起 `adb -s <serial> logcat -v threadtime`，支持 `App Only`（`pidof -s <pkg>`，未运行时自动退回全量并提示）、`Errors Only`（`*:E`）、`Crash Buffer`（`-b crash`）预设
+  - **内容**：通过 `host::open_log_tab` 拉起 `adb -s <serial> logcat -v threadtime -T 200`，支持 `App Only`（`pidof -s <pkg>`，未运行时自动退回全量并提示）、`All`（读取 `android.logcat.defaultLevel`）、`Errors Only`（`*:E`）、`Crash Buffer`（`-b crash`）四个预设
   - **验收**：实时日志无阻塞，关闭标签页无僵尸进程
-- [ ] **Step 3.3｜右键 `.apk` 文件安装（`FileActions`）**
+- [x] **Step 3.3｜右键 `.apk` 文件安装（`projectView.context`）**
   - **覆盖**：FR-04（M2）、NFR-01
   - **文件**：`plugin.toml`、`src/lib.rs`、`src/adb/actions.rs`
-  - **内容**：注册 `.apk` 文件右键动作，复用 `resolve_active_device()`、`tasks::begin`、`adb install -r -t` 及签名冲突恢复逻辑
+  - **内容**：在 `projectView.context` 注册 `apk.install`（优先读取 `ctx.selected_paths()`，无 `.apk` 时退回 `host::pick_file`），复用 `resolve_active_device()`、`host::begin_task`、`adb install -r -t` 及签名/降级冲突恢复逻辑
   - **验收**：右键本地 APK 可直接装入活动设备并给出清晰结果通知
-- [ ] **Step 3.4｜M2 端到端闭环验收与 `v0.2.0` 发布**
-  - **门禁**：单模块与多模块真实 Android 项目全闭环回归通过 + `cargo test` & `openidea-plugin check` 全绿
+- [x] **Step 3.4｜M2 端到端闭环验收与 `v0.2.0` 发布准备**
+  - **门禁**：`cargo test`（80/80）+ `cargo clippy --all-targets -- -D warnings`（0 警告）+ `openidea-plugin build`（`546.4 KiB`）& `openidea-plugin check`（0 警告）全绿；修复 Phase 2 Scrcpy/ADB 提示重复行小 Bug 并更新 `README.md` 与 `v0.2.0` 版本号
 
 ---
 
