@@ -1,3 +1,9 @@
+pub mod adb;
+pub mod error;
+pub mod models;
+pub mod project;
+pub mod validation;
+
 use openidea_plugin::details::ProcessLog;
 use openidea_plugin::host::{self, Command};
 use openidea_plugin::views::{Body, Button, TreeItem, View, ViewEvent, Viewport, Views};

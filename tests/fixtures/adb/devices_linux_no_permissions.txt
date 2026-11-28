@@ -1,0 +1,3 @@
+List of devices attached
+3A121FDH300099         no permissions (user in plugdev group; are your udev rules wrong?); see [http://developer.android.com/tools/device.html] usb:1-4 transport_id:7
+0123456789ABCDEF       no permissions usb:1-5 transport_id:8

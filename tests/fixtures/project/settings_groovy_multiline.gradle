@@ -1,0 +1,11 @@
+// Leading comment: include ':commented-out'
+/* Block comment:
+   include ':also-commented'
+*/
+rootProject.name = 'GroovySample'
+
+include ':app',
+        ':core:network',
+        ':feature:home'
+
+project(':feature:home').projectDir = file('modules\\home-feature/')

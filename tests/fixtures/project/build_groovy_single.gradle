@@ -1,0 +1,25 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    // namespace 'com.wrong.commented'
+    namespace 'com.example.groovy'
+    compileSdk 35
+
+    defaultConfig {
+        /* applicationId "com.wrong.block.comment" */
+        applicationId "com.example.groovy.app"
+        minSdk 24
+        targetSdk 35
+        buildConfigField "String", "BASE_URL", "\"https://api.example.com/v1\""
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+            signingConfig signingConfigs.debug
+        }
+        // release block intentionally omitted to verify AGP default backfill
+    }
+}
