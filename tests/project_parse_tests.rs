@@ -252,7 +252,7 @@ fn parses_output_metadata_json_fixture() {
 fn gradle_run_helpers_generate_configs_metadata_dirs_and_apk_ranking() {
     use openidea_android_otoolkit::models::AndroidProject;
     use openidea_android_otoolkit::runner::{
-        build_run_configurations, expected_metadata_rel_dir, parse_run_config_id,
+        build_run_configurations, expected_metadata_rel_dir, find_module_variant_by_config_id,
         rank_apk_candidates,
     };
 
@@ -269,12 +269,20 @@ fn gradle_run_helpers_generate_configs_metadata_dirs_and_apk_ranking() {
     assert_eq!(configs.len(), 12);
     assert_eq!(configs.len(), project.modules[0].variants.len());
     assert!(configs.iter().all(|c| c.program == "gradle"));
+    // Verify OpenIDEA validate_item_id compliance (lowercase [a-z0-9._-], max 64)
+    assert!(configs.iter().all(|c| {
+        !c.id.is_empty()
+            && c.id.len() <= 64
+            && c.id.chars().next().is_some_and(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+            && c.id.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '.' | '-' | '_'))
+    }));
     assert!(
         configs
             .iter()
             .any(|c| c.name == "Android: app (freeStagingDebug)"
                 && c.args == vec![":app:assembleFreeStagingDebug"]
-                && parse_run_config_id(&c.id) == Some((":app", "freeStagingDebug")))
+                && find_module_variant_by_config_id(&project, &c.id)
+                    .is_some_and(|(m, v)| m.gradle_path == ":app" && v.name == "freeStagingDebug"))
     );
 
     let free_staging_debug = project.modules[0]

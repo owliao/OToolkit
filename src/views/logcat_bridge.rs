@@ -1,15 +1,15 @@
-use openidea_plugin::details::ProcessLog;
-use openidea_plugin::{Error, NotificationLevel, PickItem, host};
+use openidea_plugin::host::{self, Command};
+use openidea_plugin::{Error, NotificationLevel, PickItem};
 
-use crate::adb::run_adb_for_device_raw;
+use crate::adb::{actions, run_adb_for_device_raw};
 use crate::error::{OToolkitError, diagnose_host_error};
 use crate::models::Device;
 use crate::validation::{validate_package_name, validate_serial};
 
-/// M2 native `ProcessLog` Logcat presets (`DEVELOPMENT_PLAN.md` Step 3.2).
+/// M2 Logcat presets (`DEVELOPMENT_PLAN.md` Step 3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogcatPreset {
-    /// Filter by current app's PID (`pidof -s <pkg>`); falls back to `All` when not running.
+    /// Filter by current app's PID (`pidof -s <pkg>`).
     AppOnly,
     /// Full device Logcat respecting `android.logcat.defaultLevel`.
     All,
@@ -32,8 +32,8 @@ impl LogcatPreset {
 
 /// Pure helper that constructs validated `adb logcat` arguments for `preset`.
 ///
-/// Always includes `-v threadtime -T 200` (M0 S-04 verified) so historical backlog never floods
-/// the ProcessLog buffer on open.
+/// Uses `-v color,threadtime -T 200` so OpenIDEA's Terminal renderer displays ANSI level colors
+/// (Verbose / Debug blue / Info green / Warn yellow / Error & Fatal red) without historical flood.
 pub fn build_logcat_args(
     serial: &str,
     preset: LogcatPreset,
@@ -46,7 +46,7 @@ pub fn build_logcat_args(
         valid_serial.to_owned(),
         "logcat".to_owned(),
         "-v".to_owned(),
-        "threadtime".to_owned(),
+        "color,threadtime".to_owned(),
         "-T".to_owned(),
         "200".to_owned(),
     ];
@@ -55,7 +55,10 @@ pub fn build_logcat_args(
 
     match preset {
         LogcatPreset::AppOnly => {
-            if let Some(p) = pid.map(str::trim).filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+            if let Some(p) = pid
+                .map(str::trim)
+                .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            {
                 args.push(format!("--pid={p}"));
             }
             if let Some(filter) = level_spec {
@@ -79,36 +82,65 @@ pub fn build_logcat_args(
     Ok(args)
 }
 
-/// Opens a native OpenIDEA `ProcessLog` Logcat tab for `device` using the chosen [`LogcatPreset`].
+/// Opens a color-coded Logcat tab via `host::open_terminal_session` (native ANSI V/D/I/W/E/F
+/// color levels, keyed tab reuse, and guaranteed `adb` process cleanup on tab close).
+///
+/// When `preset == LogcatPreset::AppOnly` and the target app is not running yet, offers to
+/// launch the app and immediately attach its PID or fall back to unfiltered device logs.
 pub fn open_logcat_preset(
     device: &Device,
     preset: LogcatPreset,
     package_name: Option<&str>,
+    launcher_activity: Option<&str>,
     default_level: &str,
-) -> Result<String, OToolkitError> {
-    let valid_serial = validate_serial(&device.serial)?;
+) -> Result<String, Error> {
+    let valid_serial = validate_serial(&device.serial).map_err(Error::from)?;
 
     let mut effective_preset = preset;
     let mut resolved_pid: Option<String> = None;
     let title_suffix = match preset {
         LogcatPreset::AppOnly => {
             if let Some(pkg) = package_name.map(str::trim).filter(|s| !s.is_empty()) {
-                let valid_pkg = validate_package_name(pkg)?;
-                match query_app_pid(valid_serial, valid_pkg) {
-                    Some(pid) => {
-                        let label = format!("{valid_pkg} (PID {pid})");
-                        resolved_pid = Some(pid);
-                        label
-                    }
-                    None => {
+                let valid_pkg = validate_package_name(pkg).map_err(Error::from)?;
+                if let Some(pid) = query_app_pid(valid_serial, valid_pkg) {
+                    let label = format!("{valid_pkg} (PID {pid})");
+                    resolved_pid = Some(pid);
+                    label
+                } else {
+                    let choices = [
+                        PickItem::new("start_and_attach", &format!("▶ Start {valid_pkg} & Attach Logcat"))
+                            .description("Launch the app first so Logcat filters strictly by its PID"),
+                        PickItem::new("all", "🪵 Show All Device Logs (Unfiltered)")
+                            .description("Open full device Logcat without PID filter"),
+                    ];
+                    let Some(choice) = host::pick(
+                        &format!("{valid_pkg} is not running on {}", device.display_name()),
+                        &choices,
+                    )?
+                    else {
+                        return Err(Error::Cancelled);
+                    };
+
+                    if choice == "start_and_attach" {
+                        let _ = actions::start_app(valid_serial, valid_pkg, launcher_activity)
+                            .map_err(Error::from)?;
+                        if let Some(pid) = poll_app_pid(valid_serial, valid_pkg, 6) {
+                            let label = format!("{valid_pkg} (PID {pid})");
+                            resolved_pid = Some(pid);
+                            label
+                        } else {
+                            effective_preset = LogcatPreset::All;
+                            host::notify(
+                                NotificationLevel::Warning,
+                                "Android OToolkit: Logcat",
+                                &format!(
+                                    "Started '{valid_pkg}' but PID was not ready yet; showing full device Logcat."
+                                ),
+                            );
+                            "All".to_owned()
+                        }
+                    } else {
                         effective_preset = LogcatPreset::All;
-                        host::notify(
-                            NotificationLevel::Info,
-                            "Android OToolkit: Logcat",
-                            &format!(
-                                "App '{valid_pkg}' is not currently running; showing full device Logcat."
-                            ),
-                        );
                         "All".to_owned()
                     }
                 }
@@ -139,41 +171,41 @@ pub fn open_logcat_preset(
         effective_preset,
         resolved_pid.as_deref(),
         default_level,
-    )?;
-    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    )
+    .map_err(Error::from)?;
 
-    let mut log = ProcessLog::new("adb", &arg_refs);
-    if effective_preset != LogcatPreset::ErrorsOnly {
-        log = log.toggle("errors", "Errors Only (*:E)", &["*:E"]);
-    }
-    if effective_preset != LogcatPreset::CrashBuffer {
-        log = log.toggle("crash", "Crash Buffer", &["-b", "crash"]);
-    }
-
-    let key = format!("android-logcat-{valid_serial}-{}", preset.key_suffix());
+    let cmd = Command::new("adb").args(args.iter().map(String::as_str));
+    let key = format!(
+        "android-logcat-{}-{}",
+        sanitize_key_part(valid_serial),
+        effective_preset.key_suffix()
+    );
     let title = format!("Logcat · {} ({title_suffix})", device.display_name());
-    host::open_log_tab(&key, &title, &log)
-        .map_err(|err| diagnose_host_error("adb", &err.to_string()))?;
+    host::open_terminal_session(&key, &title, &cmd)
+        .map_err(|err| Error::from(diagnose_host_error("adb", &err.to_string())))?;
 
     Ok(format!("Opened {title}"))
 }
 
-/// Interactive preset picker for `device.logcat` and toolbar `btn:logcat`.
+/// Interactive preset picker for choosing among App Only / All / Errors Only / Crash Buffer.
 pub fn open_logcat_interactive(
     device: &Device,
     package_name: Option<&str>,
+    launcher_activity: Option<&str>,
     default_level: &str,
 ) -> Result<String, Error> {
     let app_desc = match package_name {
-        Some(pkg) => format!("Filter by running PID of {pkg} (falls back to All if stopped)"),
+        Some(pkg) => format!("Filter by running PID of {pkg} (can auto-launch if stopped)"),
         None => "No package detected (will show All device logs)".to_owned(),
     };
     let items = [
         PickItem::new("app", "🪵 App Only (Current App PID)").description(&app_desc),
         PickItem::new("all", "🪵 All Device Logs")
-            .description(&format!("Full stream (default level: {default_level})")),
-        PickItem::new("errors", "🔴 Errors Only (*:E)").description("Show Error & Fatal entries only"),
-        PickItem::new("crash", "💥 Crash Buffer (-b crash)").description("Inspect native/Java crash ring buffer"),
+            .description(&format!("Full ANSI-colored stream (default level: {default_level})")),
+        PickItem::new("errors", "🔴 Errors Only (*:E)")
+            .description("Show Error & Fatal entries only"),
+        PickItem::new("crash", "💥 Crash Buffer (-b crash)")
+            .description("Inspect native/Java crash ring buffer"),
     ];
 
     let Some(choice) = host::pick(&format!("Open Logcat · {}", device.display_name()), &items)? else {
@@ -187,7 +219,7 @@ pub fn open_logcat_interactive(
         _ => LogcatPreset::All,
     };
 
-    open_logcat_preset(device, preset, package_name, default_level).map_err(Error::from)
+    open_logcat_preset(device, preset, package_name, launcher_activity, default_level)
 }
 
 fn normalize_level_filter(level: &str) -> Option<String> {
@@ -213,6 +245,27 @@ fn query_app_pid(serial: &str, package: &str) -> Option<String> {
     }
 }
 
+fn poll_app_pid(serial: &str, package: &str, attempts: usize) -> Option<String> {
+    for _ in 0..attempts {
+        if let Some(pid) = query_app_pid(serial, package) {
+            return Some(pid);
+        }
+    }
+    None
+}
+
+fn sanitize_key_part(raw: &str) -> String {
+    raw.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,9 +287,10 @@ mod tests {
     }
 
     #[test]
-    fn build_logcat_args_supports_all_presets_and_levels() {
+    fn build_logcat_args_uses_ansi_color_and_supports_all_presets() {
         let app = build_logcat_args("emulator-5554", LogcatPreset::AppOnly, Some("1234"), "D")
             .expect("app args");
+        assert!(app.contains(&"color,threadtime".to_owned()));
         assert!(app.contains(&"-T".to_owned()));
         assert!(app.contains(&"200".to_owned()));
         assert!(app.contains(&"--pid=1234".to_owned()));
@@ -256,10 +310,13 @@ mod tests {
     }
 
     #[test]
-    fn open_logcat_app_only_uses_pid_or_falls_back_with_notice() {
+    fn open_logcat_app_only_attaches_running_pid_or_launches_app_when_stopped() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
         let dev = sample_device();
 
-        // Running app -> attaches --pid
+        // 1. Running app -> attaches --pid directly with zero prompts
         {
             let mock = MockHost::install().with_capabilities(&["process:adb"]);
             mock.on_process("adb", |_, _| {
@@ -269,33 +326,60 @@ mod tests {
                     stderr: String::new(),
                 })
             });
-            open_logcat_preset(&dev, LogcatPreset::AppOnly, Some("com.example.demo"), "W")
-                .expect("app pid logcat");
-            let tabs = mock.log_tabs();
-            assert_eq!(tabs.len(), 1);
-            assert!(tabs[0].log.args.contains(&"--pid=4242".to_owned()));
-            assert!(tabs[0].log.args.contains(&"*:W".to_owned()));
+            let msg = open_logcat_preset(
+                &dev,
+                LogcatPreset::AppOnly,
+                Some("com.example.demo"),
+                Some("com.example.demo.MainActivity"),
+                "W",
+            )
+            .expect("app pid logcat");
+            assert!(msg.contains("PID 4242"));
+            assert!(mock.finish_terminal("android-logcat-emulator-5554-app").is_some());
         }
 
-        // Stopped app -> falls back to All and notifies user
+        // 2. Stopped app -> user picks start_and_attach -> starts app and attaches PID
         {
             let mock = MockHost::install().with_capabilities(&["process:adb"]);
-            mock.on_process("adb", |_, _| {
-                Ok(ProcessOutput {
-                    status: Some(1),
-                    stdout: String::new(),
-                    stderr: String::new(),
-                })
+            mock.answer_next_prompt(Some(&["start_and_attach"]));
+            let started = Arc::new(AtomicBool::new(false));
+            let started_clone = Arc::clone(&started);
+            mock.on_process("adb", move |args, _| {
+                if args.iter().any(|a| a == "am") {
+                    started_clone.store(true, Ordering::SeqCst);
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "Starting: Intent\n".into(),
+                        stderr: String::new(),
+                    });
+                }
+                if args.iter().any(|a| a == "pidof") {
+                    if started_clone.load(Ordering::SeqCst) {
+                        return Ok(ProcessOutput {
+                            status: Some(0),
+                            stdout: "9876\n".into(),
+                            stderr: String::new(),
+                        });
+                    }
+                    return Ok(ProcessOutput {
+                        status: Some(1),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    });
+                }
+                Ok(ProcessOutput::default())
             });
-            open_logcat_preset(&dev, LogcatPreset::AppOnly, Some("com.example.demo"), "D")
-                .expect("fallback logcat");
-            assert_eq!(mock.log_tabs().len(), 1);
-            assert!(!mock.log_tabs()[0].log.args.iter().any(|a| a.starts_with("--pid=")));
-            assert!(
-                mock.notifications()
-                    .iter()
-                    .any(|n| n.body.contains("not currently running"))
-            );
+
+            let msg = open_logcat_preset(
+                &dev,
+                LogcatPreset::AppOnly,
+                Some("com.example.demo"),
+                Some("com.example.demo.MainActivity"),
+                "D",
+            )
+            .expect("start and attach logcat");
+            assert!(msg.contains("PID 9876"));
+            assert!(mock.finish_terminal("android-logcat-emulator-5554-app").is_some());
         }
     }
 }

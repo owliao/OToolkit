@@ -11,11 +11,13 @@ use crate::project::extract_primary_apk_filename;
 /// Static `[[contributes.runDetectors]]` ID declared in `plugin.toml` (M0 S-02 locked).
 pub const RUN_DETECTOR_GRADLE_ID: &str = "android-gradle";
 
-const RUN_CONFIG_PREFIX: &str = "android-run::";
+const RUN_CONFIG_PREFIX: &str = "android-run.";
 
 /// Builds dynamic OpenIDEA `PluginRunConfiguration` entries for every discovered `(module, variant)`.
 ///
-/// Always uses `program = "gradle"` (OpenIDEA `Capability::from_str` rejects `./gradlew`).
+/// Always uses `program = "gradle"` (OpenIDEA `Capability::from_str` rejects `./gradlew`), and
+/// emits strictly lowercase `[a-z0-9._-]` IDs (max 64 bytes) required by OpenIDEA's
+/// `validate_item_id` gate.
 pub fn build_run_configurations(project: &AndroidProject) -> Vec<PluginRunConfiguration> {
     let mut configs = Vec::new();
     for module in &project.modules {
@@ -40,19 +42,63 @@ pub fn build_run_configurations(project: &AndroidProject) -> Vec<PluginRunConfig
     configs
 }
 
-/// Encodes a deterministic `PluginRunConfiguration.id` for `(module_gradle_path, variant_name)`.
+/// Encodes a deterministic OpenIDEA-compliant `PluginRunConfiguration.id` (`[a-z0-9][a-z0-9._-]*`,
+/// max 64 chars) for `(module_gradle_path, variant_name)`.
 pub fn encode_run_config_id(module_gradle_path: &str, variant_name: &str) -> String {
-    format!("{RUN_CONFIG_PREFIX}{module_gradle_path}::{variant_name}")
+    let mod_slug = sanitize_item_segment(module_gradle_path.trim_start_matches(':'));
+    let var_slug = sanitize_item_segment(variant_name);
+    let mod_part = if mod_slug.is_empty() { "app" } else { &mod_slug };
+    let var_part = if var_slug.is_empty() { "default" } else { &var_slug };
+    let candidate = format!("{RUN_CONFIG_PREFIX}{mod_part}.{var_part}");
+    if candidate.len() <= 64 {
+        return candidate;
+    }
+    let hash = fnv1a_32(&format!("{module_gradle_path}::{variant_name}"));
+    let prefix_len = 64 - 9; // "-" + 8 hex chars
+    let trimmed = candidate[..prefix_len].trim_end_matches(['.', '-', '_']);
+    format!("{trimmed}-{hash:08x}")
 }
 
-/// Decodes a `PluginRunConfiguration.id` produced by [`encode_run_config_id`].
-pub fn parse_run_config_id(config_id: &str) -> Option<(&str, &str)> {
-    let rest = config_id.strip_prefix(RUN_CONFIG_PREFIX)?;
-    let (module_path, variant_name) = rest.rsplit_once("::")?;
-    if module_path.is_empty() || variant_name.is_empty() {
+/// Finds the `(module, variant)` in `project` whose encoded configuration ID matches `config_id`.
+pub fn find_module_variant_by_config_id<'a>(
+    project: &'a AndroidProject,
+    config_id: &str,
+) -> Option<(&'a AndroidModule, &'a BuildVariant)> {
+    if !config_id.starts_with(RUN_CONFIG_PREFIX) {
         return None;
     }
-    Some((module_path, variant_name))
+    for module in &project.modules {
+        for variant in &module.variants {
+            if encode_run_config_id(&module.gradle_path, &variant.name) == config_id {
+                return Some((module, variant));
+            }
+        }
+    }
+    None
+}
+
+fn sanitize_item_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_sep = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_sep = false;
+        } else if !prev_sep && !out.is_empty() {
+            out.push('-');
+            prev_sep = true;
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
+fn fnv1a_32(input: &str) -> u32 {
+    let mut h: u32 = 0x811c9dc5;
+    for b in input.as_bytes() {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(0x01000193);
+    }
+    h
 }
 
 /// Computes the standard AGP relative directory containing `output-metadata.json` for a variant.
@@ -383,13 +429,19 @@ mod tests {
 
         let configs = build_run_configurations(&proj);
         assert_eq!(configs.len(), 2);
+        assert_eq!(configs[0].id, "android-run.app.freedebug");
         assert_eq!(configs[0].name, "Android: app (freeDebug)");
         assert_eq!(configs[0].program, "gradle");
         assert_eq!(configs[0].args, vec![":app:assembleFreeDebug"]);
-        assert_eq!(
-            parse_run_config_id(&configs[0].id),
-            Some((":app", "freeDebug"))
-        );
+        for c in &configs {
+            assert!(c.id.len() <= 64);
+            assert!(c.id.chars().next().is_some_and(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit()));
+            assert!(c.id.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '.' | '-' | '_')));
+        }
+        let (found_m, found_v) =
+            find_module_variant_by_config_id(&proj, &configs[0].id).expect("resolve by id");
+        assert_eq!(found_m.gradle_path, ":app");
+        assert_eq!(found_v.name, "freeDebug");
     }
 
     #[test]

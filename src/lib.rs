@@ -1107,28 +1107,40 @@ impl AndroidOToolkit {
             None => self.resolve_active_device(ctx)?,
         };
         let settings = state::read_plugin_settings(&self.state.scrcpy_options);
-        let pkg = self.resolve_target_app().map(|t| t.application_id);
+        let app = self.resolve_target_app();
         let msg = logcat_bridge::open_logcat_preset(
             &dev,
             preset,
-            pkg.as_deref(),
+            app.as_ref().map(|t| t.application_id.as_str()),
+            app.as_ref().and_then(|t| t.launcher_activity.as_deref()),
             &settings.logcat_default_level,
-        )
-        .map_err(Error::from)?;
+        )?;
         self.last_status = msg.clone();
         host::refresh_view(VIEW_DEVICES);
         Ok(msg)
     }
 
-    fn cmd_open_logcat_interactive(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
+    fn cmd_open_logcat_default(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
         let dev = self.resolve_active_device(ctx)?;
         let settings = state::read_plugin_settings(&self.state.scrcpy_options);
-        let pkg = self.resolve_target_app().map(|t| t.application_id);
-        let msg = logcat_bridge::open_logcat_interactive(
-            &dev,
-            pkg.as_deref(),
-            &settings.logcat_default_level,
-        )?;
+        let app = self.resolve_target_app();
+        let msg = if let Some(target) = app {
+            // Default to filtering the active Android package (Android Studio behavior).
+            logcat_bridge::open_logcat_preset(
+                &dev,
+                LogcatPreset::AppOnly,
+                Some(&target.application_id),
+                target.launcher_activity.as_deref(),
+                &settings.logcat_default_level,
+            )?
+        } else {
+            logcat_bridge::open_logcat_interactive(
+                &dev,
+                None,
+                None,
+                &settings.logcat_default_level,
+            )?
+        };
         self.last_status = msg.clone();
         host::refresh_view(VIEW_DEVICES);
         Ok(msg)
@@ -1173,7 +1185,7 @@ impl AndroidOToolkit {
             "app.configure-target" => self.cmd_configure_target(Some(ctx)),
             "device.layout-bounds" => self.cmd_toggle_layout_bounds(Some(ctx)),
             "device.scrcpy" => self.cmd_launch_scrcpy(None, Some(ctx)),
-            "device.logcat" => self.cmd_open_logcat_interactive(Some(ctx)),
+            "device.logcat" => self.cmd_open_logcat_default(Some(ctx)),
             "device.shell" => self.cmd_open_shell(None, Some(ctx)),
             "device.screenshot" => self.cmd_take_screenshot(None, Some(ctx)),
             _ => Err(Error::NotFound(format!("Unknown command: {id}"))),
@@ -1320,21 +1332,28 @@ impl Plugin for AndroidOToolkit {
                 continue;
             }
 
-            // 2. Support direct execution from top-bar dynamic RunConfigurations (android-run::...).
+            // 2. Support direct execution from top-bar dynamic RunConfigurations (android-run.*).
             let Some(cfg_id) = config_id else {
                 continue;
             };
-            let Some((module_path, variant_name)) = gradle_run::parse_run_config_id(&cfg_id) else {
+            let Some((module, variant)) = self
+                .cached_project
+                .as_ref()
+                .and_then(|proj| gradle_run::find_module_variant_by_config_id(proj, &cfg_id))
+                .map(|(m, v)| (m.clone(), v.clone()))
+            else {
                 continue;
             };
             // If a newer explicit build owns this module, ignore this stale completion.
-            if self.pending_deploys.contains_key(module_path) {
+            if self.pending_deploys.contains_key(&module.gradle_path) {
                 continue;
             }
             if aborted || status != Some(0) {
                 let msg = format!(
-                    "Gradle build {} for {module_path} ({variant_name}) (status={status:?})",
-                    if aborted { "cancelled" } else { "failed" }
+                    "Gradle build {} for {} ({}) (status={status:?})",
+                    if aborted { "cancelled" } else { "failed" },
+                    module.gradle_path,
+                    variant.name
                 );
                 self.last_status = msg.clone();
                 host::notify(NotificationLevel::Warning, "Android OToolkit: Build Stopped", &msg);
@@ -1342,11 +1361,6 @@ impl Plugin for AndroidOToolkit {
                 continue;
             }
 
-            let Some((module, variant)) =
-                self.resolve_selected_module_variant(Some((module_path, variant_name)))
-            else {
-                continue;
-            };
             let Ok(device) = self.resolve_active_device(Some(ctx)) else {
                 continue;
             };
@@ -1367,12 +1381,25 @@ impl Plugin for AndroidOToolkit {
 impl RunConfigurations for AndroidOToolkit {
     fn configurations(&mut self, project_root: &str) -> Vec<PluginRunConfiguration> {
         let norm_root = state::normalize_project_root(project_root);
-        if (self.cached_project.is_none()
-            || self.cached_project_root.as_deref() != Some(&norm_root))
-            && let Some(proj) = host::project_of(project_root).or_else(host::invoking_project)
+        if self.cached_project.is_none() || self.cached_project_root.as_deref() != Some(&norm_root)
         {
-            self.cached_project_root = Some(norm_root);
-            self.cached_project = project::scan_workspace_project(&proj);
+            let matched_project = host::projects()
+                .ok()
+                .and_then(|list| {
+                    list.into_iter().find(|p| {
+                        p.root()
+                            .ok()
+                            .map(|r| state::normalize_project_root(&r))
+                            .as_deref()
+                            == Some(&norm_root)
+                    })
+                })
+                .or_else(|| host::project_of(project_root))
+                .or_else(host::invoking_project);
+            if let Some(proj) = matched_project {
+                self.cached_project_root = Some(norm_root);
+                self.cached_project = project::scan_workspace_project(&proj);
+            }
         }
         self.cached_project
             .as_ref()
@@ -1434,7 +1461,7 @@ impl Views for AndroidOToolkit {
                     let _ = self.cmd_quick_menu(ctx)?;
                 }
                 BTN_LOGCAT => {
-                    let _ = self.cmd_open_logcat_interactive(Some(ctx))?;
+                    let _ = self.cmd_open_logcat_default(Some(ctx))?;
                 }
                 _ => {}
             },
