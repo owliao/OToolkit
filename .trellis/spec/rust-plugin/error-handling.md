@@ -11,12 +11,16 @@
 - 环境与权限：`UntrustedProject`、`BinaryNotFound { program, hint }`、`CapabilityDenied { capability }`
 - 设备状态：`NoDeviceConnected`、`DeviceUnauthorized { serial }`、`DeviceOffline { serial }`
 - 项目与产物：`PackageNotDetected`、`ApkNotFound { searched_dir }`
-- 输入与命令：`InvalidInput { field, reason }`、`AdbFailed { subcommand, exit_code, stderr, recovery: Option<RecoveryAction> }`
+- 输入与命令：`InvalidInput { field, reason }`、`AdbFailed { subcommand, exit_code, stderr, recovery: Option<Box<RecoveryAction>> }`（`Box` 包裹防止 `clippy::result_large_err`）
 
 可恢复动作使用 `RecoveryAction` 显式建模：
-- `UninstallAndReinstall { serial, package, apk_path }`
-- `OpenTargetConfig`
-- `ShowSdkPathGuide`
+- `UninstallAndReinstall { serial, package, apk_path }`、`DowngradeOrReinstall { serial, package, apk_path }`
+- `AdbReconnect { serial }`、`FallbackMonkeyLaunch { serial, package }`
+- `OpenTargetConfig`、`ShowSdkPathGuide`、`OpenPluginPermissions { program }`、`RefreshDevices`、`ShowUdevGuide`、`PromptWifiReconnect`
+
+统一诊断入口（Phase 1 已落地）：
+- `diagnose_adb_output(subcommand, exit_code, stdout, stderr, &AdbErrorContext) -> AdbDiagnostic`：必须同时传入 `stdout` 与 `stderr`（`adb install`/`uninstall`/`am start` 常把 `Failure [INSTALL_FAILED_*]` 或 `Unknown package` 写入 `stdout`）；检查 `diag.non_fatal` 区分非致命提示（如卸载未安装应用）与致命错误。
+- `diagnose_host_error(program, raw_error)` 与 `host_error_recovery(program, raw_error)`：统一处理宿主层缺失可执行文件、权限拒绝与 M0 实测的 `no program was confirmed for <program>`。
 
 ---
 

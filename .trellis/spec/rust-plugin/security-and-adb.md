@@ -31,7 +31,7 @@
 
 - **`parse_adb_devices_l(stdout)`**：
   1. 逐行 `.trim()`（兼容 Windows `\r\n`）；跳过空行、`* daemon` 开头行、`List of devices attached`。
-  2. 按 ASCII 空白拆分，要求 `tokens.len() >= 2`：`serial = tokens[0]`，`state = parse_state(tokens[1])`。
+  2. 按 ASCII 空白拆分，要求至少包含序列号与状态：优先识别 Linux 多词状态 `no permissions`（映射为显式 `DeviceState::NoPermissions`，跳过后续说明文案但保留 `transport_id` 等键值对），其余按单 token 映射为 `Device`/`Unauthorized`/`Offline`/`Recovery`/`Unknown`。
   3. 扫描 `tokens[2..]` 提取 `model`（`_` 转为空格便于展示，如 `Pixel_8_Pro` → `Pixel 8 Pro`）、`product`、`device`、`transport_id`。
   4. 推断 `DeviceTransport`：`serial.starts_with("emulator-")` → `Emulator`；`rsplit_once(':')` 后段可解析为 `u16` → `Wifi { host, port }`；否则 → `Usb`。
 - **`parse_device_ip(route_out, wlan_out)`**：

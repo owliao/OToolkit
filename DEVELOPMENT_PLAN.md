@@ -19,7 +19,7 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Prep** | 工程设计、Trellis 规范与 UI 视觉基线 | 3 / 3 | ✅ 已完成 | EDD + 13 份 Spec + 离线 UI 原型已归档 |
 | **Phase 0 (M0)** | 技术验证 Spike（S-01 ~ S-04） | 4 / 4 | ✅ 已完成 | S-01~S-04 真机/模拟器实测全绿，结论已回写 `.trellis/spec/` |
-| **Phase 1 (M1)** | 纯逻辑核心层与 Fixtures 单测 | 0 / 4 | ⬜ 未开始 | 依赖 M0 锁定脚手架 |
+| **Phase 1 (M1)** | 纯逻辑核心层与 Fixtures 单测 | 4 / 4 | ✅ 已完成 | 41 单测 + `clippy` + `openidea-plugin check/build` 全绿（`273.9 KiB`） |
 | **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 0 / 6 | ⬜ 未开始 | 首个可上架版本 |
 | **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 0 / 4 | ⬜ 未开始 | 零切窗开发闭环 |
 | **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 0 / 5 | ⬜ 未开始 | 对齐 `docs/ui-prototype.html` |
@@ -36,10 +36,10 @@
 | **0.2** | M0 | Gradle 调用策略实测与锁定（S-02） | FR-06 / NFR-04 | ✅ 已完成 | `11-28-m0-spike-verification` | `947ad57` | 2026-11-28 |
 | **0.3** | M0 | `run-exited` + `tasks::begin` 60s 安装验证（S-03） | FR-06 / NFR-01 | ✅ 已完成 | `11-28-m0-spike-verification` | `947ad57` | 2026-11-28 |
 | **0.4** | M0 | `ProcessLog` & WebView `pty-spawn` 清理验证（S-04） | FR-07 / NFR-03 | ✅ 已完成 | `11-28-m0-spike-verification` | `947ad57` | 2026-11-28 |
-| **1.1** | M1 | 核心数据模型与 `OToolkitError` / stderr 诊断映射 | FR-01~06 / NFR-05 | ⬜ 未开始 | — | — | — |
-| **1.2** | M1 | `validation.rs` 双防线校验 + `shell_escape_posix` 单测 | FR-03 / NFR-02 | ⬜ 未开始 | — | — | — |
-| **1.3** | M1 | `adb devices -l` / `ip route` 纯解析 + Fixtures 单测 | FR-01 / FR-02 / NFR-04 | ⬜ 未开始 | — | — | — |
-| **1.4** | M1 | Gradle（Groovy/KTS）+ Manifest 流式解析 + 单测 | FR-03 / FR-06 / NFR-06 | ⬜ 未开始 | — | — | — |
+| **1.1** | M1 | 核心数据模型与 `OToolkitError` / stderr 诊断映射 | FR-01~06 / NFR-05 | ✅ 已完成 | `11-28-m1-core-logic-and-parsers` | `a0eb175` | 2026-11-28 |
+| **1.2** | M1 | `validation.rs` 双防线校验 + `shell_escape_posix` 单测 | FR-03 / NFR-02 | ✅ 已完成 | `11-28-m1-core-logic-and-parsers` | `a0eb175` | 2026-11-28 |
+| **1.3** | M1 | `adb devices -l` / `ip route` 纯解析 + Fixtures 单测 | FR-01 / FR-02 / NFR-04 | ✅ 已完成 | `11-28-m1-core-logic-and-parsers` | `a0eb175` | 2026-11-28 |
+| **1.4** | M1 | Gradle（Groovy/KTS）+ Manifest 流式解析 + 单测 | FR-03 / FR-06 / NFR-06 | ✅ 已完成 | `11-28-m1-core-logic-and-parsers` | `a0eb175` | 2026-11-28 |
 | **2.1** | M1 | `state.rs` 存储/LRU + `lib.rs` 状态机与 `resolve_active_device` | FR-01 / NFR-01 / NFR-05 | ⬜ 未开始 | — | — | — |
 | **2.2** | M1 | `adb` 执行封装与 Wi-Fi 无线调试（USB 转 5555 / `adb pair`） | FR-01 / FR-02 / NFR-04 | ⬜ 未开始 | — | — | — |
 | **2.3** | M1 | ADB Idea 全套动作、安全截屏与 `adb shell` 终端托管 | FR-03 / FR-04 / NFR-02 | ⬜ 未开始 | — | — | — |
@@ -143,22 +143,22 @@ flowchart LR
 
 > 目标：完成所有无宿主 I/O 的纯 Rust 核心模块与 Fixtures 单测。本阶段可按需临时切 `trellis workflow` → `tdd`，完成后切回 `native`。
 
-- [ ] **Step 1.1｜核心数据模型与统一错误体系**
+- [x] **Step 1.1｜核心数据模型与统一错误体系**
   - **覆盖**：FR-01 ~ FR-06、NFR-05
   - **文件**：`src/models.rs`、`src/error.rs`
   - **内容**：定义 `Device`/`DeviceState`/`DeviceTransport`/`AndroidProject`/`AndroidModule`/`BuildVariant`/`AppTargetOverride`/`PendingDeployPipeline`/`PersistedState`/`ScrcpyOptions`；实现 `OToolkitError`、`RecoveryAction` 及 ADB stderr 智能诊断映射表
   - **验收**：所有持久化结构带 `#[serde(default)]`；错误诊断覆盖 9 类高频 ADB 异常
-- [ ] **Step 1.2｜输入白名单校验与 POSIX Shell 转义**
+- [x] **Step 1.2｜输入白名单校验与 POSIX Shell 转义**
   - **覆盖**：FR-03、NFR-02
   - **文件**：`src/validation.rs`、`tests/validation_tests.rs`
   - **内容**：实现 `validate_serial`、`validate_package_name`、`validate_deep_link`、`shell_escape_posix`
   - **验收**：恶意 serial（`-s`）、非法包名、注入型 Deep Link（`;rm -rf /`、单引号/反引号/`$()`/换行符）单测全绿
-- [ ] **Step 1.3｜`adb devices -l` 与 `ip route` 纯解析器**
+- [x] **Step 1.3｜`adb devices -l` 与 `ip route` 纯解析器**
   - **覆盖**：FR-01、FR-02、NFR-04
   - **文件**：`src/adb/devices.rs`（纯解析部分）、`tests/adb_parse_tests.rs`、`tests/fixtures/adb/`
   - **内容**：实现 `parse_adb_devices_l`（含传输方式推断与 model 格式化）与 `parse_device_ip`（`ip route` + `wlan0` 回退）
   - **验收**：覆盖 USB/Wi-Fi/模拟器/`unauthorized`/`offline`/`no permissions`/Windows CRLF/daemon 噪声/多网卡样本
-- [ ] **Step 1.4｜Android 项目静态解析器（Gradle + Manifest）**
+- [x] **Step 1.4｜Android 项目静态解析器（Gradle + Manifest）**
   - **覆盖**：FR-03、FR-06、NFR-06
   - **文件**：`src/project/gradle.rs`、`src/project/manifest.rs`、`src/project/mod.rs`、`tests/project_parse_tests.rs`、`tests/fixtures/project/`
   - **内容**：单遍注释剥离（保留字符串内 `https://`）、`settings.gradle(.kts)` 模块发现、`build.gradle(.kts)` 块级词法扫描（Groovy/KTS、`buildTypes`、`flavorDimensions` × `productFlavors` 笛卡尔积）、`quick-xml` 流式解析 Manifest（`<activity>`/`<activity-alias>`/权限/`normalize_activity_name`）
