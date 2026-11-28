@@ -1,11 +1,13 @@
 pub mod gradle;
 pub mod manifest;
+pub mod scanner;
 
 pub use gradle::{
     ParsedGradleModule, parse_build_gradle, parse_settings_gradle, resolve_settings_modules,
     strip_gradle_comments,
 };
 pub use manifest::{ManifestInfo, normalize_activity_name, parse_android_manifest};
+pub use scanner::scan_workspace_project;
 
 use crate::models::{AndroidModule, OutputMetadata};
 

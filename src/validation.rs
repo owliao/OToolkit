@@ -4,6 +4,10 @@ use crate::error::OToolkitError;
 const MAX_SERIAL_LEN: usize = 128;
 /// Maximum permitted length for a Deep Link URI.
 const MAX_DEEP_LINK_LEN: usize = 2048;
+/// Maximum permitted length for an Android component/activity or permission name.
+const MAX_IDENTIFIER_LEN: usize = 256;
+/// Maximum permitted length for a Scrcpy bit-rate value (e.g. `8M`, `4000K`).
+const MAX_BIT_RATE_LEN: usize = 32;
 
 /// Validates an ADB device serial before passing it to `adb -s <serial>`.
 ///
@@ -121,4 +125,152 @@ pub fn shell_escape_posix(raw: &str) -> String {
     }
     out.push('\'');
     out
+}
+
+/// Validates a Wi-Fi ADB `host:port` endpoint (e.g. `192.168.1.23:5555` or `[::1]:5555`).
+///
+/// Returns `(host, port)` where `port > 0`, rejecting leading `-`, whitespace/control chars,
+/// and characters outside hostname/IP literals.
+pub fn validate_wifi_endpoint(raw: &str) -> Result<(&str, u16), OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_SERIAL_LEN || trimmed.starts_with('-') {
+        return Err(OToolkitError::InvalidInput {
+            field: "wifi_endpoint",
+            reason: "expected host:port (e.g. 192.168.1.23:5555)".into(),
+        });
+    }
+    if trimmed.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+        return Err(OToolkitError::InvalidInput {
+            field: "wifi_endpoint",
+            reason: "whitespace/control chars not allowed".into(),
+        });
+    }
+    let Some((host, port_str)) = trimmed.rsplit_once(':') else {
+        return Err(OToolkitError::InvalidInput {
+            field: "wifi_endpoint",
+            reason: "missing :port".into(),
+        });
+    };
+    if host.is_empty()
+        || host.starts_with('-')
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'))
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "wifi_endpoint",
+            reason: "invalid host".into(),
+        });
+    }
+    let port = port_str.parse::<u16>().map_err(|_| OToolkitError::InvalidInput {
+        field: "wifi_endpoint",
+        reason: "port must be 1..=65535".into(),
+    })?;
+    if port == 0 {
+        return Err(OToolkitError::InvalidInput {
+            field: "wifi_endpoint",
+            reason: "port must be 1..=65535".into(),
+        });
+    }
+    Ok((host, port))
+}
+
+/// Validates a 6-digit (or numeric) Android 11+ wireless debugging pairing code.
+pub fn validate_pairing_code(raw: &str) -> Result<&str, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 16 || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(OToolkitError::InvalidInput {
+            field: "pairing_code",
+            reason: "expected numeric pairing code".into(),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates an Android Activity / `<activity-alias>` class name passed to `am start -n`.
+pub fn validate_activity_name(raw: &str) -> Result<&str, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.len() > MAX_IDENTIFIER_LEN {
+        return Err(OToolkitError::InvalidInput {
+            field: "activity",
+            reason: "invalid activity name".into(),
+        });
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$'))
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "activity",
+            reason: "illegal characters in activity name".into(),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates an Android runtime permission name (e.g. `android.permission.CAMERA`).
+pub fn validate_permission_name(raw: &str) -> Result<&str, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.len() > MAX_IDENTIFIER_LEN
+        || !trimmed.contains('.')
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "permission",
+            reason: "expected qualified permission name (e.g. android.permission.CAMERA)".into(),
+        });
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "permission",
+            reason: "illegal characters in permission name".into(),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates a Scrcpy `-b` video bit-rate token (e.g. `8M`, `4000K`, `8000000`).
+pub fn validate_scrcpy_bit_rate(raw: &str) -> Result<&str, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.len() > MAX_BIT_RATE_LEN
+        || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "scrcpy_bit_rate",
+            reason: "expected alphanumeric bit rate (e.g. 8M, 4000K)".into(),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates a project-relative directory path (such as `android.screenshotDir`), normalizing
+/// Windows backslashes to `/` and rejecting absolute paths or `..` traversal segments.
+pub fn validate_relative_dir(raw: &str) -> Result<String, OToolkitError> {
+    let normalized = raw.trim().replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains(':')
+        || trimmed.bytes().any(|b| b < 0x20 || b == 0x7F)
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "screenshot_dir",
+            reason: "expected a safe project-relative directory path".into(),
+        });
+    }
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(OToolkitError::InvalidInput {
+                field: "screenshot_dir",
+                reason: "path traversal segments are not allowed".into(),
+            });
+        }
+    }
+    Ok(trimmed.to_owned())
 }

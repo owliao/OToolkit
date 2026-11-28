@@ -1,6 +1,8 @@
 use openidea_android_otoolkit::error::OToolkitError;
 use openidea_android_otoolkit::validation::{
-    shell_escape_posix, validate_deep_link, validate_package_name, validate_serial,
+    shell_escape_posix, validate_activity_name, validate_deep_link, validate_package_name,
+    validate_pairing_code, validate_permission_name, validate_relative_dir,
+    validate_scrcpy_bit_rate, validate_serial, validate_wifi_endpoint,
 };
 
 #[test]
@@ -161,4 +163,58 @@ fn shell_escape_posix_neutralizes_quotes_and_injection_metachars() {
         shell_escape_posix("a'\n'b"),
         "'a'\\''\n'\\''b'"
     );
+}
+
+#[test]
+fn validate_wifi_endpoint_and_pairing_code_rules() {
+    assert_eq!(
+        validate_wifi_endpoint("192.168.1.23:5555").unwrap(),
+        ("192.168.1.23", 5555)
+    );
+    assert_eq!(
+        validate_wifi_endpoint("  pixel.local:37123 ").unwrap(),
+        ("pixel.local", 37123)
+    );
+    for bad in ["", "192.168.1.23", "192.168.1.23:0", "192.168.1.23:99999", "-flag:5555", "192.168.1.23:5555;id"] {
+        assert!(validate_wifi_endpoint(bad).is_err(), "expected '{bad}' rejected");
+    }
+
+    assert_eq!(validate_pairing_code("123456").unwrap(), "123456");
+    for bad in ["", "abc123", "-12345", "123 456"] {
+        assert!(validate_pairing_code(bad).is_err(), "expected '{bad}' rejected");
+    }
+}
+
+#[test]
+fn validate_activity_permission_bitrate_and_relative_dir() {
+    assert_eq!(
+        validate_activity_name("com.example.MainActivity").unwrap(),
+        "com.example.MainActivity"
+    );
+    assert_eq!(
+        validate_activity_name(".ui.MainActivity$Alias").unwrap(),
+        ".ui.MainActivity$Alias"
+    );
+    assert!(validate_activity_name("-n").is_err());
+    assert!(validate_activity_name("com.example/Main").is_err());
+
+    assert_eq!(
+        validate_permission_name("android.permission.CAMERA").unwrap(),
+        "android.permission.CAMERA"
+    );
+    assert!(validate_permission_name("CAMERA").is_err());
+    assert!(validate_permission_name("android.permission.CAMERA;id").is_err());
+
+    assert_eq!(validate_scrcpy_bit_rate("8M").unwrap(), "8M");
+    assert_eq!(validate_scrcpy_bit_rate("4000K").unwrap(), "4000K");
+    assert!(validate_scrcpy_bit_rate("-b").is_err());
+    assert!(validate_scrcpy_bit_rate("8M;id").is_err());
+
+    assert_eq!(
+        validate_relative_dir(".android-shots\\sub/").unwrap(),
+        ".android-shots/sub"
+    );
+    for bad in ["", "/abs/path", "../escape", "a/../b", "C:/shots"] {
+        assert!(validate_relative_dir(bad).is_err(), "expected '{bad}' rejected");
+    }
 }

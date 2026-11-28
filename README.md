@@ -1,1 +1,138 @@
-# OToolkit
+# OpenIDEA Android OToolkit
+
+All-in-one Android device debugging & workflow plugin for **OpenIDEA** — bringing Device Center, ADB Wi-Fi, ADB Idea actions, binary-safe screenshots, native Logcat, and Scrcpy screen mirroring directly into your IDE without switching windows.
+
+- **Plugin ID**: `owliao.android-otoolkit`
+- **Version**: `0.1.0` (M1 MVP)
+- **Target Runtime**: OpenIDEA `^1.4` (`wasm32-wasip2`, zero-blocking UI)
+
+---
+
+## Features (`v0.1.0`)
+
+- **📱 Zero-Blocking Device Center (`android.devices`)**
+  - Lists connected **USB**, **Wi-Fi**, and **Emulator** devices with model, Android version, transport badge, and authorization status.
+  - Smart 4-branch `resolve_active_device()`: reuses online active device → auto-selects when exactly 1 device is online → prompts picker when `≥ 2` devices are online → surfaces actionable diagnostics (`unauthorized`, Linux `no permissions`, `offline`, or missing `adb`).
+  - Persists active device, per-project target overrides, recent Wi-Fi endpoints (LRU 8), and recent Deep Links (LRU 10) across WASM idle restarts.
+- **📶 ADB Wi-Fi Wireless Debugging**
+  - **USB → TCP/IP 5555**: auto-detects device WLAN IP (`ip route` with `wlan0` fallback), enables `tcpip 5555`, connects wirelessly, and switches active device so you can safely unplug USB.
+  - **Android 11+ Pairing (`adb pair`)**: guided pairing IP:Port + 6-digit pairing code + connect flow.
+  - One-click reconnect from **Recent Wi-Fi** and Wi-Fi disconnect per device.
+- **⚡ ADB Idea Quick Actions**
+  - Single-shortcut **`Android: ADB Idea Quick Menu`** (`adb.quick-menu`) and sidebar actions:
+    - Start App (`am start` with automatic `monkey` launcher fallback when Activity is missing)
+    - Restart App / Force Stop
+    - Clear App Data / Clear Data & Restart
+    - Uninstall App (treats `Unknown package` as a non-fatal notice)
+    - Manage Runtime Permissions (parsed from `AndroidManifest.xml` or manual input → Grant / Revoke)
+    - Send Deep Link / Intent URI (strict validation + POSIX single-quote escaping + per-project LRU history)
+    - Toggle Layout Bounds (`debug.layout` + immediate `service call activity 1599295570` refresh)
+    - Configure Target Package / Activity (select parsed Gradle module/variant or set manual `AppTargetOverride`)
+- **📷 Binary-Safe Screenshot, ADB Shell & Native Logcat**
+  - **Screenshot**: device temp relay (`screencap -p /data/local/tmp/openidea_cap.png` → `pull` → unconditional `rm -f` cleanup) and automatic preview open.
+  - **ADB Shell**: interactive `adb -s <serial> shell` in a managed OpenIDEA Terminal tab.
+  - **Logcat**: native OpenIDEA `ProcessLog` tab (`adb logcat -v threadtime -T 200`) with optional current-app PID filter, `Errors Only (*:E)`, and `Crash Buffer (-b crash)` toggles.
+- **🖥 Scrcpy Screen Mirroring (Optional)**
+  - Launches `scrcpy` in a per-device OpenIDEA Terminal tab (closing the tab terminates `scrcpy` cleanly) with configurable `maxSize`, `bitRate`, `stayAwake`, `turnScreenOff`, and `alwaysOnTop`.
+  - Gracefully degrades with installation guidance when `scrcpy` is not installed or `optional:process:scrcpy` is not granted.
+
+---
+
+## Requirements & Minimal Permissions
+
+Android OToolkit strictly follows the **principle of least privilege** and never requests shell capabilities (`process:sh`, `process:bash`, `process:cmd`, or `process:powershell`).
+
+| Capability | Level | Purpose |
+| :--- | :---: | :--- |
+| `project.read` | Required | Static scan of `settings.gradle(.kts)`, `build.gradle(.kts)`, and `AndroidManifest.xml` |
+| `storage` | Required | Persist active device, per-project target overrides, and Wi-Fi / Deep Link LRU history |
+| `process:adb` | Required | Device discovery, Wi-Fi ADB, ADB Idea app actions, shell, screenshot, and Logcat |
+| `process:scrcpy` | Optional | Launch Scrcpy screen mirroring in a managed Terminal tab |
+| `process:gradle` | Optional | Reserved for M2 lightweight Gradle Build & Run |
+| `process:emulator` | Optional | Reserved for M3 AVD Emulator launch |
+| `project.write` | Optional | Save screenshots into a custom project-relative `android.screenshotDir` (defaults to plugin private directory without requiring `project.write`) |
+
+---
+
+## Commands
+
+| Command ID | Title |
+| :--- | :--- |
+| `adb.quick-menu` | Android: ADB Idea Quick Menu |
+| `devices.refresh` | Android: Refresh Devices |
+| `devices.select` | Android: Select Active Device |
+| `wifi.connect-usb` | Android: Connect Device via Wi-Fi (USB to TCP/IP) |
+| `wifi.pair` | Android: Pair Device via Wi-Fi (Android 11+) |
+| `app.start` | Android: ADB Start App |
+| `app.restart` | Android: ADB Restart App |
+| `app.clear-and-restart` | Android: ADB Clear Data & Restart |
+| `app.clear-data` | Android: ADB Clear App Data |
+| `app.kill` | Android: ADB Force Stop App |
+| `app.uninstall` | Android: ADB Uninstall App |
+| `app.permissions` | Android: ADB Manage Runtime Permissions |
+| `app.deep-link` | Android: ADB Send Deep Link |
+| `app.configure-target` | Android: Configure Target Package / Activity |
+| `device.layout-bounds` | Android: Toggle Layout Bounds |
+| `device.scrcpy` | Android: Launch Scrcpy |
+| `device.logcat` | Android: Open Logcat |
+| `device.shell` | Android: Open ADB Shell |
+| `device.screenshot` | Android: Take Screenshot |
+
+---
+
+## Settings
+
+Configure globally in OpenIDEA Settings or override per workspace in `.openidea/settings.toml`:
+
+| Setting Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `android.defaultPackageName` | `string` | `""` | Manual `applicationId` override (empty = auto-detect from Gradle/Manifest) |
+| `android.defaultLaunchActivity` | `string` | `""` | Manual Launcher Activity override |
+| `android.gradleMode` | `string` | `"gradle"` | Gradle invocation mode (`"auto" \| "gradle" \| "gradlew" \| "terminal"`) |
+| `android.scrcpy.maxSize` | `integer` | `1080` | Max video dimension (`-m`; `0` = unlimited) |
+| `android.scrcpy.bitRate` | `string` | `"8M"` | Video bit rate (`-b`) |
+| `android.scrcpy.turnScreenOff` | `boolean` | `false` | Turn device screen off while mirroring (`--turn-screen-off`) |
+| `android.scrcpy.alwaysOnTop` | `boolean` | `false` | Keep Scrcpy window always on top (`--always-on-top`) |
+| `android.scrcpy.stayAwake` | `boolean` | `true` | Keep device awake while plugged in (`--stay-awake`) |
+| `android.screenshotDir` | `string` | `""` | Empty saves to plugin private directory; relative path saves inside project (requires `project.write`) |
+| `android.logcat.defaultLevel` | `string` | `"D"` | Default Logcat level (`V`/`D`/`I`/`W`/`E`) |
+| `android.logcat.maxLines` | `integer` | `10000` | WebView Logcat ring buffer capacity (M3) |
+
+---
+
+## Platform & Remote Troubleshooting
+
+- **macOS (`no program was confirmed for adb` or `adb` not in GUI `PATH`)**:
+  - Add `~/Library/Android/sdk/platform-tools` to `~/.zprofile`, or open **Settings › Plugins › Android OToolkit › Permissions** and click **`Choose executable...`** to select `adb` directly (or run **`Reload Environment`** followed by **`Reset executable`**).
+- **Windows**:
+  - Ensure `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` is in `PATH` or bound in plugin permissions. All parsers normalize `\r\n` and `/` paths automatically.
+- **Linux (`no permissions`)**:
+  - Install `android-udev-rules`, add your user to the `plugdev` group, run `adb kill-server`, and reconnect USB.
+- **Remote Development (`openidea-server`)**:
+  - `process:adb` runs on the remote host (ideal for remote build servers or `adb -H`). `scrcpy` requires a local GUI display and cannot open a window on headless Linux hosts.
+
+---
+
+## Development, Testing & Packaging
+
+```bash
+# 1. Run native unit & MockHost integration tests
+cargo test
+
+# 2. Strict lint check
+cargo clippy --all-targets -- -D warnings
+
+# 3. Validate OpenIDEA manifest & capabilities (zero warnings)
+openidea-plugin check
+
+# 4. Build optimized release WASM bundle
+openidea-plugin build
+
+# 5. Sign and package for release (keep publisher.key outside Git!)
+openidea-plugin keygen publisher.key
+openidea-plugin pack . --key publisher.key --publisher owliao
+```
+
+## License
+
+MIT

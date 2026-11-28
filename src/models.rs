@@ -45,6 +45,25 @@ pub struct Device {
     pub android_version: Option<String>,
 }
 
+impl Device {
+    /// Human-readable device name (`model` when available, otherwise `serial`).
+    pub fn display_name(&self) -> &str {
+        self.model
+            .as_deref()
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or(&self.serial)
+    }
+
+    /// Short transport badge label for UI display.
+    pub fn transport_label(&self) -> &'static str {
+        match self.transport {
+            DeviceTransport::Usb => "USB",
+            DeviceTransport::Wifi { .. } => "Wi-Fi",
+            DeviceTransport::Emulator => "Emulator",
+        }
+    }
+}
+
 /// Aggregated static model of an Android Gradle workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]

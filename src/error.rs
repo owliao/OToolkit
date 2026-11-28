@@ -188,6 +188,10 @@ pub fn sdk_path_hint(program: &str) -> String {
 /// `process:adb` is enabled in plugin permissions but no executable path was bound yet.
 pub fn diagnose_host_error(program: &'static str, raw_error: &str) -> OToolkitError {
     let lower = raw_error.to_ascii_lowercase();
+    if lower.contains("untrusted") || lower.contains("restricted mode") {
+        return OToolkitError::UntrustedProject;
+    }
+
     if lower.contains("no program was confirmed for") {
         return OToolkitError::BinaryNotFound {
             program,
@@ -627,6 +631,11 @@ mod tests {
         assert_eq!(
             host_error_recovery("adb", raw),
             Some(RecoveryAction::OpenPluginPermissions { program: "adb" })
+        );
+
+        assert_eq!(
+            diagnose_host_error("adb", "operation blocked: project is untrusted"),
+            OToolkitError::UntrustedProject
         );
     }
 
