@@ -34,8 +34,11 @@ WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗�
 
 - **工具栏按钮**：`btn:refresh`、`btn:wifi`、`btn:quick_menu`、`btn:logcat`
 - **分组节点**：`section:env_warning`（仅异常时显示）、`section:devices`、`section:app`、`section:recent`
-- **设备与设备动作**：`dev:<serial>`、`dev_act:<serial>:<activate|scrcpy|logcat_app|logcat_all|shell|screenshot|wifi_switch|wifi_disconn>`
-  - `wifi_switch` 仅在 USB 设备显示；`wifi_disconn` 仅在 Wi-Fi 设备显示；`activate` 仅在非当前活动设备显示。
+- **设备与设备动作**：`dev:<serial>`、`dev_act:<serial>:<activate|scrcpy|logcat_app|logcat_all|shell|screenshot|wifi_switch|wifi_disconn|fix_status>`
+  - `wifi_switch` 仅在 USB 在线设备显示；`wifi_disconn` 仅在 Wi-Fi 设备显示；`activate` 仅在非当前活动在线设备显示。
+  - **Wi-Fi 序列号冒号防错规则（CRITICAL）**：Wi-Fi 设备序列号本身包含冒号（如 `192.168.1.23:5555`），解码 `dev_act:` 时**必须**先 `strip_prefix("dev_act:")` 再用 `rsplit_once(':')` 拆出 `(serial, action)`，**严禁**使用 `split(':')`：
+    - ❌ Wrong：`key.split(':').collect()`（会把 `192.168.1.23:5555:scrcpy` 错拆成 4 段导致路由失效）
+    - ✅ Correct：`key.strip_prefix("dev_act:")?.rsplit_once(':')`
 - **App 动作**：`app_act:<switch_target|start|restart|clear_restart|clear|kill|uninstall|permissions|deeplink|layout_bounds>`
 - **历史快捷项**：`recent_wifi:<index>`、`recent_link:<index>`
 

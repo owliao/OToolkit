@@ -22,7 +22,8 @@
 
 - `validate_serial(s)`: 非空、不以 `-` 开头、长度 `<= 128`、仅允许 ASCII 字母数字与 `.` `_` `:` `-`。
 - `validate_package_name(pkg)`: 至少包含 2 段（含 `.`），每段首字节为 ASCII 字母或 `_`，其余为 ASCII 字母数字或 `_`。
-- `validate_deep_link(uri)`: 非空、长度 `<= 2048`、包含 `://`、禁止任何控制字符或空白（`b <= 0x20 || b == 0x7F`）。
+- `validate_deep_link(uri)`: 非空、长度 `<= 2048`、包含合法 `scheme://...`、禁止任何控制字符或空白（`b <= 0x20 || b == 0x7F`）。
+- `validate_wifi_endpoint(addr)` / `validate_pairing_code(code)` / `validate_activity_name(act)` / `validate_permission_name(perm)` / `validate_scrcpy_bit_rate(br)` / `validate_relative_dir(dir)`: 统一归口 `src/validation.rs`，拒绝 `-` 开头参数、控制字符与路径穿越（`..`）。
 - `shell_escape_posix(raw)`: 返回安全单引号字面量；`am start -a android.intent.action.VIEW -d <escaped_uri>` 必须使用转义结果。
 
 ---
@@ -42,6 +43,7 @@
 
 ## 4. 高频 ADB 动作执行细则（`src/adb/actions.rs`）
 
+- **零退出码逻辑失败检查（Phase 2 落地）**：`adb connect`、`adb pair`、`shell am start`、`shell pm clear` 常在退出码为 `0` 时向 `stdout` 输出 `unable to connect`、`Error: Activity class ... does not exist` 或缺失 `Success`。执行层不得只判断 `status == Some(0)`，必须合并检查 `stdout + stderr` 并交由 `error::diagnose_adb_output` 诊断。
 - **启动应用（`app.start`）**：优先 `am start -n <pkg>/<activity>`；无 Launcher Activity 或报 Activity 不存在时降级 `monkey -p <pkg> -c android.intent.category.LAUNCHER 1`。
 - **安装 APK**：默认带 `-r -t`（覆盖安装 + 允许 `testOnly` 包，从根源消除 `INSTALL_FAILED_TEST_ONLY`）。
 - **布局边界切换（`device.layoutBounds`）**：读 `getprop debug.layout` → 取反写 `setprop debug.layout <true|false>` → 必须追加 `service call activity 1599295570` 使界面立即生效。

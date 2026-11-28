@@ -20,9 +20,10 @@
 │   │   ├── devices.rs              # devices -l / ip route 解析、USB→Wi-Fi 与 Android 11+ 配对
 │   │   └── actions.rs              # ADB Idea 动作、运行时权限、Deep Link、布局边界、截屏
 │   ├── project/
-│   │   ├── mod.rs                  # AndroidProject 聚合扫描与源码路径探测
+│   │   ├── mod.rs                  # AndroidProject 纯逻辑聚合与 output-metadata.json 解析
 │   │   ├── gradle.rs               # 单遍注释剥离 + Groovy/KTS 块级词法解析
-│   │   └── manifest.rs             # quick-xml 流式解析 Launcher Activity 与权限
+│   │   ├── manifest.rs             # quick-xml 流式解析 Launcher Activity 与权限
+│   │   └── scanner.rs              # 宿主 host::Project 薄扫描层（调用纯解析器产出 AndroidProject）
 │   ├── runner/
 │   │   ├── gradle_run.rs           # RunConfiguration 生成、run-exited 链式部署、output-metadata.json
 │   │   └── scrcpy.rs               # Scrcpy 参数组装与 Terminal 托管
@@ -79,6 +80,11 @@
 | `android.recent_wifi` | 全局 | JSON 数组，去重 LRU，上限 **8** 条 |
 | `android.recent_deeplinks` | 项目级 | JSON 数组，去重 LRU，上限 **10** 条 |
 | `android.scrcpy_opts` | 全局 | JSON 序列化的 `ScrcpyOptions` |
+
+- **项目级键隔离契约（Phase 2 落地）**：OpenIDEA `host::storage` 为插件全局 KV 存储，不会按项目自动分桶。项目级键（`android.target_override`、`android.recent_deeplinks`）必须经 `state::scoped_project_key(base_key, project_root)` 规范化路径（`\` → `/`、去尾 `/`）并附加 64-bit FNV-1a 十六进制后缀（`{base}.{hash:016x}`）；无打开项目时回退裸键。
+- **构建与 `MockHost` 实测约束（Phase 2 落地）**：
+  - `openidea-plugin build` 默认即构建 `wasm32-wasip2` Release 产物，**不接受 `--release` 参数**（传入会报 `unknown option --release`）。
+  - 宿主适配层（`state.rs`、`adb/*`、`runner/*`、`lib.rs`）可在原生 `cargo test` 中使用 `openidea_plugin::mock::MockHost` 测试；注意 `MockHost::install()` 默认不包含 `process:*` 能力，涉及外部命令的用例必须显式调用 `.with_capabilities(&[..., "process:adb"])`。
 
 ---
 

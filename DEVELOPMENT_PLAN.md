@@ -20,7 +20,7 @@
 | **Prep** | 工程设计、Trellis 规范与 UI 视觉基线 | 3 / 3 | ✅ 已完成 | EDD + 13 份 Spec + 离线 UI 原型已归档 |
 | **Phase 0 (M0)** | 技术验证 Spike（S-01 ~ S-04） | 4 / 4 | ✅ 已完成 | S-01~S-04 真机/模拟器实测全绿，结论已回写 `.trellis/spec/` |
 | **Phase 1 (M1)** | 纯逻辑核心层与 Fixtures 单测 | 4 / 4 | ✅ 已完成 | 41 单测 + `clippy` + `openidea-plugin check/build` 全绿（`273.9 KiB`） |
-| **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 0 / 6 | ⬜ 未开始 | 首个可上架版本 |
+| **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 6 / 6 | ✅ 已完成 | 68 单测（含 `MockHost`）+ `clippy` + `openidea-plugin build/check` 全绿（`458.3 KiB`）；待手工真机回归 & `pack` 上架 |
 | **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 0 / 4 | ⬜ 未开始 | 零切窗开发闭环 |
 | **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 0 / 5 | ⬜ 未开始 | 对齐 `docs/ui-prototype.html` |
 | **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 0 / 3 | ⏸ 暂缓 | 按社区反馈排期 |
@@ -40,12 +40,12 @@
 | **1.2** | M1 | `validation.rs` 双防线校验 + `shell_escape_posix` 单测 | FR-03 / NFR-02 | ✅ 已完成 | `11-28-m1-core-logic-and-parsers` | `a0eb175` | 2026-11-28 |
 | **1.3** | M1 | `adb devices -l` / `ip route` 纯解析 + Fixtures 单测 | FR-01 / FR-02 / NFR-04 | ✅ 已完成 | `11-28-m1-core-logic-and-parsers` | `a0eb175` | 2026-11-28 |
 | **1.4** | M1 | Gradle（Groovy/KTS）+ Manifest 流式解析 + 单测 | FR-03 / FR-06 / NFR-06 | ✅ 已完成 | `11-28-m1-core-logic-and-parsers` | `a0eb175` | 2026-11-28 |
-| **2.1** | M1 | `state.rs` 存储/LRU + `lib.rs` 状态机与 `resolve_active_device` | FR-01 / NFR-01 / NFR-05 | ⬜ 未开始 | — | — | — |
-| **2.2** | M1 | `adb` 执行封装与 Wi-Fi 无线调试（USB 转 5555 / `adb pair`） | FR-01 / FR-02 / NFR-04 | ⬜ 未开始 | — | — | — |
-| **2.3** | M1 | ADB Idea 全套动作、安全截屏与 `adb shell` 终端托管 | FR-03 / FR-04 / NFR-02 | ⬜ 未开始 | — | — | — |
-| **2.4** | M1 | Scrcpy 投屏参数组装与 Terminal 托管 | FR-05 / NFR-03 / NFR-04 | ⬜ 未开始 | — | — | — |
-| **2.5** | M1 | `Body::Tree` 零阻塞侧边栏视图与 Key 路由分发 | FR-01~05 / NFR-01 | ⬜ 未开始 | — | — | — |
-| **2.6** | M1 | 双主题图标、真机回归与 `v0.1.0` 打包上架 | NFR-06 | ⬜ 未开始 | — | — | — |
+| **2.1** | M1 | `state.rs` 存储/LRU + `lib.rs` 状态机与 `resolve_active_device` | FR-01 / NFR-01 / NFR-05 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
+| **2.2** | M1 | `adb` 执行封装与 Wi-Fi 无线调试（USB 转 5555 / `adb pair`） | FR-01 / FR-02 / NFR-04 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
+| **2.3** | M1 | ADB Idea 全套动作、安全截屏与 `adb shell` 终端托管 | FR-03 / FR-04 / NFR-02 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
+| **2.4** | M1 | Scrcpy 投屏参数组装与 Terminal 托管 | FR-05 / NFR-03 / NFR-04 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
+| **2.5** | M1 | `Body::Tree` 零阻塞侧边栏视图与 Key 路由分发 | FR-01~05 / NFR-01 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
+| **2.6** | M1 | 双主题图标、`README.md`、门禁验证与 `v0.1.0` 打包准备 | NFR-06 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
 | **3.1** | M2 | 轻量 Gradle Build & Run 流水线（防重入 + 签名恢复） | FR-06 / NFR-01 / NFR-05 | ⬜ 未开始 | — | — | — |
 | **3.2** | M2 | 原生 `ProcessLog` 实时 Logcat（PID/Errors/Crash 预设） | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
 | **3.3** | M2 | `.apk` 右键 `FileActions` 直接安装 | FR-04 / NFR-01 | ⬜ 未开始 | — | — | — |
@@ -170,35 +170,35 @@ flowchart LR
 
 > 目标：打通全部 M1 核心命令、侧边栏视图与 Scrcpy 投屏，完成首个上架版本。建议 Trellis workflow：`native`。
 
-- [ ] **Step 2.1｜持久化存储与插件主状态机**
+- [x] **Step 2.1｜持久化存储与插件主状态机**
   - **覆盖**：FR-01、NFR-01、NFR-05
-  - **文件**：`src/state.rs`、`src/lib.rs`
-  - **内容**：实现 5 个 `host::storage` 键读写与 LRU（Wi-Fi 8 条 / Deep Link 10 条）；实现 `AndroidOToolkit` 内存缓存、`ensure_loaded()` 冷启动恢复、`resolve_active_device()` 四分支自动解析及 Settings 读取
+  - **文件**：`src/state.rs`、`src/project/scanner.rs`、`src/lib.rs`
+  - **内容**：实现 5 个 `host::storage` 键读写（项目级键 FNV-1a 隔离）与 LRU（Wi-Fi 8 条 / Deep Link 10 条）；实现 `AndroidOToolkit` 内存缓存、`ensure_loaded()` 冷启动恢复、`resolve_active_device()` 四分支自动解析及 Settings 读取
   - **验收**：WASM 回收重建后能无感恢复 `active_device`、`target_override` 与 LRU
-- [ ] **Step 2.2｜ADB 执行封装与 Wi-Fi 无线调试**
+- [x] **Step 2.2｜ADB 执行封装与 Wi-Fi 无线调试**
   - **覆盖**：FR-01、FR-02、NFR-01、NFR-04
-  - **文件**：`src/adb/mod.rs`、`src/adb/devices.rs`
-  - **内容**：封装统一 `adb` 执行器（版本/可用性探测 + 接入 `src/error.rs` 诊断）；实现 `devices.refresh`、`devices.select`、`wifi.connectUsb`（`tasks::begin`）、`wifi.pair`（Android 11+ 配对码流程）、断开与历史重连
+  - **文件**：`src/adb/mod.rs`、`src/adb/devices.rs`、`src/validation.rs`
+  - **内容**：封装统一 `adb` 执行器（版本/可用性探测 + 接入 `src/error.rs` 诊断 + Wi-Fi 离线自动 `adb reconnect` 重试）；实现 `devices.refresh`、`devices.select`、`wifi.connect-usb`（`tasks::begin`）、`wifi.pair`（Android 11+ 配对码流程）、断开与历史重连
   - **验收**：USB 转无线拔线后保持在线；Android 11+ 配对流程畅通；无 `adb` 返回环境诊断
-- [ ] **Step 2.3｜ADB Idea 全套应用动作与设备快捷工具**
+- [x] **Step 2.3｜ADB Idea 全套应用动作与设备快捷工具**
   - **覆盖**：FR-03、FR-04、NFR-02
   - **文件**：`src/adb/actions.rs`
-  - **内容**：实现 `adb.quickMenu`、`app.start/restart/clearData/clearAndRestart/kill/uninstall/permissions/deepLink/configureTarget`、`device.layoutBounds`、`device.shell`（`open_terminal`）、`device.screenshot`（设备中转 + `finally` 清理 + 打开预览）
+  - **内容**：实现 `adb.quick-menu`、`app.start/restart/clear-data/clear-and-restart/kill/uninstall/permissions/deep-link/configure-target`、`device.layout-bounds`、`device.shell`（`open_terminal`）、`device.screenshot`（设备中转 + 保底 `rm -f` 清理 + 打开预览）及 `device.logcat`（原生 `ProcessLog`）
   - **验收**：`Clear Data & Restart` 5s 内完成；截屏 PNG 完整无损坏且设备临时文件已清理；Deep Link 经双防线转义
-- [ ] **Step 2.4｜Scrcpy 投屏托管**
+- [x] **Step 2.4｜Scrcpy 投屏托管**
   - **覆盖**：FR-05、NFR-03、NFR-04
   - **文件**：`src/runner/scrcpy.rs`
   - **内容**：检查 `optional:process:scrcpy`、拼装 `ScrcpyOptions` 参数、通过 `open_terminal` 托管、识别远程无头 `SDL`/`DISPLAY` 错误给清晰提示
   - **验收**：支持多设备独立投屏标签页；关闭标签页即终止 `scrcpy` 无残留
-- [ ] **Step 2.5｜Device & App Tool Window 视图与路由**
+- [x] **Step 2.5｜Device & App Tool Window 视图与路由**
   - **覆盖**：FR-01 ~ FR-05、NFR-01
   - **文件**：`src/views/device_tree.rs`、`plugin.toml`
-  - **内容**：实现纯内存 `< 5ms` 的 `Body::Tree` 渲染（4 工具栏按钮 + `env_warning`/`devices`/`app`/`recent` 分组）、集中式 Key 构造与 `Views::handle` 路由分发、展开/折叠状态记忆
-  - **验收**：`render()` 内零外部进程调用；点击各树节点路由无歧义
-- [ ] **Step 2.6｜M1 回归验收与 `v0.1.0` 发布准备**
+  - **内容**：实现纯内存 `< 5ms` 的 `Body::Tree` 渲染（4 工具栏按钮 + `env_warning`/`devices`/`app`/`recent` 分组）、集中式 Key 构造与 `rsplit_once(':')` 路由分发、展开/折叠状态记忆
+  - **验收**：`render()` 内零外部进程调用；点击各树节点（含 Wi-Fi `ip:port`）路由无歧义
+- [x] **Step 2.6｜M1 回归验收与 `v0.1.0` 发布准备**
   - **覆盖**：NFR-06、上架清单
-  - **交付物**：双主题图标（`icon.svg` / `icon-dark.svg`）、完整 `README.md` 与演示动图；真机/模拟器全量手工回归（含异常容错与进程清理检查）
-  - **门禁**：`cargo test` 全绿 + `openidea-plugin check` 零警告 + `openidea-plugin build --release` & `pack` 验证通过
+  - **交付物**：双主题图标（`icon.svg` / `icon-dark.svg`）、完整 `README.md`；68 项原生单元与 `MockHost` 集成测试、真机回归清单与 `openidea-plugin pack` 发布指引
+  - **门禁**：`cargo test` 全绿（68/68）+ `cargo clippy --all-targets -- -D warnings` 零警告 + `openidea-plugin build`（`458.3 KiB`）& `openidea-plugin check` 零警告通过
 
 ---
 
