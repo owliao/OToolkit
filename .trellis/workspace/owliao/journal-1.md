@@ -199,3 +199,42 @@ Implemented and live-verified Phase 3 (M2, v0.2.0): lightweight Gradle Build & R
 ### Next Steps
 
 - Begin Phase 4 (M3, v0.3.0): persistent bottom WebView Logcat (web/logcat/) with ring buffer, virtual scroll, level/tag/regex filtering, stacktrace jump-to-source, and AVD Emulator launcher.
+
+
+## Session 6: Phase 4 (M3): WebView Logcat & AVD Emulator Launcher (v0.3.0)
+<!-- trellis-session: v=2 fp=5c93369a8b5174bd -->
+
+**Date**: 2026-11-29
+**Task**: Phase 4 (M3): WebView Logcat & AVD Emulator Launcher (v0.3.0)
+**Branch**: `main`
+
+### Summary
+
+Implemented persistent zero-bundler Vanilla WebView Logcat with ring buffer, throttled virtual scroll, query engine, stacktrace jump-to-source, AVD emulator launcher, and auto-reveal Build & Run flow; live verified on emulator-5554.
+
+### Main Changes
+
+- Added web/logcat/{index.html,style.css,app.js} with OpenIDEA theme tokens, immediate pty-ack flow control, RingBuffer + 100ms virtual scroll, structured filter queries, .log export, and stacktrace frame links
+- Added src/runner/emulator.rs (optional:process:emulator AVD discovery & keyed terminal launch) and 1-click AVD fallback in Build & Run
+- Wired android.logcat WebView bridge (src/views/logcat_bridge.rs), Kotlin/Java source location resolver (src/project/mod.rs), and host::reveal_view auto-open after deploy
+- Updated top-bar debug RunConfigurations to :installDebug and documented OpenIDEA v0.1.55 dynamic config / run-exited host constraints in .trellis/spec/
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `dde29a4` | feat(m3): add WebView Logcat panel, stacktrace jump, AVD launcher, and auto-reveal run flow |
+| `6a9bf2e` | docs(m3): update specs, roadmap, README, and M3 task planning docs |
+
+### Testing
+
+- [OK] cargo test (88 passed), cargo clippy --all-targets -- -D warnings (0 warnings), node 30k-line Logcat benchmark (16ms parse / 1ms filter), static audit (0 prod unwrap/expect, 0 innerHTML, 0 regex)
+- [OK] openidea-plugin build (619.3 KiB) & check (0 warnings) + live OpenIDEA v0.1.55 + emulator-5554 verification (Build & Run auto-reveal, level colors, stacktrace jump, AVD launch)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Evaluate Phase 5 (M4) ecosystem extensions (VectorDrawable preview/SVG, libs.versions.toml Version Catalog, strings.xml i18n table)

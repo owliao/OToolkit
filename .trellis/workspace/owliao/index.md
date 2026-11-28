@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 5
-- **Last Active**: 2026-11-28
+- **Total Sessions**: 6
+- **Last Active**: 2026-11-29
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~201 | Active |
+| `journal-1.md` | ~240 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 6 | 2026-11-29 | Phase 4 (M3): WebView Logcat & AVD Emulator Launcher (v0.3.0) | `dde29a4`, `6a9bf2e` | `main` |
 | 5 | 2026-11-28 | Phase 3 (M2): Gradle Run Pipeline, ANSI Logcat, and APK Context Install (v0.2.0) | `8fa99dc`, `1ac98c8`, `c3f945a`, `5278b24` | `main` |
 | 4 | 2026-11-28 | Phase 2: M1 Host Adapter, Device Center & v0.1.0 MVP (Steps 2.1 ~ 2.6) | `63c6c21`, `a7813dc` | `main` |
 | 3 | 2026-11-28 | Phase 1: M1 Pure-Logic Core & Fixtures Tests (Steps 1.1 ~ 1.4) | `a0eb175`, `435e012` | `main` |
