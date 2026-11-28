@@ -77,3 +77,44 @@ Set up Rust/WASM & OpenIDEA plugin toolchain, scaffolded owliao.android-otoolkit
 ### Next Steps
 
 - Start Phase 1 (M1 Pure Logic Core & Fixtures Tests, Steps 1.1 ~ 1.4): models.rs, error.rs, validation.rs, adb/devices.rs, and project/{gradle,manifest}.rs
+
+
+## Session 3: Phase 1: M1 Pure-Logic Core & Fixtures Tests (Steps 1.1 ~ 1.4)
+<!-- trellis-session: v=2 fp=03decbe548e9ab81 -->
+
+**Date**: 2026-11-28
+**Task**: Phase 1: M1 Pure-Logic Core & Fixtures Tests (Steps 1.1 ~ 1.4)
+**Branch**: `main`
+
+### Summary
+
+Implemented all pure-Rust M1 core modules (models, error diagnostics, validation, ADB/IP parsers, Gradle/Manifest/output-metadata parsers) with full static fixtures and 41 passing tests, zero clippy warnings, and clean WASM check/build.
+
+### Main Changes
+
+- Added src/models.rs with serde(default) models, explicit DeviceState::NoPermissions, and ScrcpyOptions matching settings.schema.json
+- Added src/error.rs with OToolkitError, boxed RecoveryAction, and unified diagnose_adb_output/diagnose_host_error covering 10+ ADB/host failure patterns
+- Added src/validation.rs and tests/validation_tests.rs for dual-defense input whitelisting and POSIX single-quote escaping
+- Added src/adb/devices.rs, src/project/{mod,gradle,manifest}.rs, and fixtures suites under tests/fixtures/{adb,project}/
+- Synced .trellis/spec/rust-plugin/{error-handling,security-and-adb}.md and DEVELOPMENT_PLAN.md
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a0eb175` | feat(m1): implement pure-Rust core models, error diagnostics, validation, and ADB/Gradle/Manifest parsers with fixtures |
+| `435e012` | docs(spec): sync Phase 1 error/ADB parser contracts and update progress dashboard |
+
+### Testing
+
+- [OK] cargo test: 41 passed, 0 failed
+- [OK] cargo clippy --all-targets -- -D warnings: 0 warnings
+- [OK] openidea-plugin check & openidea-plugin build: ok (dist/plugin.wasm 273.9 KiB)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Start Phase 2 (Steps 2.1 ~ 2.6): state.rs persistence/LRU, lib.rs state machine, ADB execution & Wi-Fi, ADB Idea actions, Scrcpy, and Body::Tree sidebar for v0.1.0 MVP
