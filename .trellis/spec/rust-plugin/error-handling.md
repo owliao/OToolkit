@@ -35,6 +35,7 @@
 | `Activity class {...} does not exist` | Launcher Activity 不可用 | 自动降级 `monkey -p <pkg> ... 1`，并引导 `Configure Target` |
 | `unable to connect to` / `Connection refused` | Wi-Fi 端口/配对拒绝 | 引导检查局域网与无线调试或重新配对 |
 | `Unknown package`（卸载时） | 应用未安装 | 友好提示「设备未安装该应用」，不按致命错误处理 |
+| `no program was confirmed for adb`（OpenIDEA `Error::Denied`） | `process:adb` 已勾选授权但未绑定可执行文件（常见于初次授权时 `adb` 尚未进入 OpenIDEA 缓存 `login-path`） | 提示前往 `Settings › Plugins › Android OToolkit › Permissions` 点击 **`Choose executable...`** 选择 `adb`（或先执行 `Reload Environment` 再点 **`Reset executable`**） |
 
 ---
 

@@ -4,15 +4,20 @@
 
 ---
 
-## 1. 高吞吐流式解析与环形缓冲（`web/logcat/app.js`）
+## 1. 高吞吐流式解析、PTY 背压与环形缓冲（`web/logcat/app.js`，M0 S-04 实测锁定）
 
-1. **跨 Chunk 断行缓冲**：
+1. **OpenIDEA PTY 256 KiB 背压契约（CRITICAL）**：
+   - OpenIDEA Web Frame PTY（`ptyBridge.ts`）最多只允许 **1 个未确认输出分片**，且累计未确认输出上限为 **256 Ki UTF-16 码元**；超出即触发 `PTY output limit exceeded` 并强杀会话。
+   - **必须限制初始历史爆发量**：`ProcessLog` 与 WebView `pty-spawn` 启动 `adb logcat` 时**必须携带 `-T <N>`**（推荐 `-T 100` ~ `-T 200`，约 14–28 KB），严禁不带 `-T` 直接运行（Android 模拟器历史缓冲常达 10 MB+，会瞬间冲爆 256 KiB 上限）。
+   - **立即回发 `pty-ack`**：收到 `{ op: "pty-data", sessionId, data, sequence }` 时，**第一行即回发 `{ op: "pty-ack", sessionId, sequence }`**，再做字符串拆分与缓冲写入。
+   - **单调 `sessionId` 与清理**：每次 `pty-spawn` 递增 `sessionId`（如 `otoolkit-logcat-<n>`），切换设备、点击停止及 `beforeunload` 时发送 `pty-kill`；M0 S-04 实测停止/关闭后 `ps` 零残留 `adb logcat` 进程。
+2. **跨 Chunk 断行缓冲**：
    - `pty-data` 可能在任意字节处切分文本；必须维护 `incompleteLineBuffer`，仅对完整换行切分出的行执行解析，末尾残余片段留待下一次 chunk 拼接。
    - 统一剥离 `\r` 兼容 Windows CRLF。
-2. **`threadtime` 行解析与堆栈续行继承**：
+3. **`threadtime` 行解析与堆栈续行继承**：
    - 匹配 `adb logcat -v threadtime` 输出，拆分为 `(time, pid, tid, level, tag, msg)`。
    - 不匹配 `threadtime` 头的续行（如 Java/Kotlin Exception StackTrace）必须**继承上一条日志的 `pid`、`level`、`tag`**，并标记 `isContinuation: true`，确保按 Tag 或级别过滤时完整保留崩溃堆栈。
-3. **定长环形缓冲与批量节流**：
+4. **定长环形缓冲与批量节流**：
    - 使用固定容量 `RingBuffer(maxLines = 10000)`（受 `android.logcat.maxLines` 配置控制），写满覆写最旧条目。
    - 新数据到达仅写缓冲并置 `dirty = true`，由 `setInterval(..., 100)` 批量重算可见过滤索引并触发虚拟列表局部重绘，禁止逐行重绘 DOM。
 

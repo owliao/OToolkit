@@ -18,7 +18,7 @@
 | 阶段 | 里程碑目标 | 进度 | 状态 | 备注 |
 | :--- | :--- | :---: | :---: | :--- |
 | **Prep** | 工程设计、Trellis 规范与 UI 视觉基线 | 3 / 3 | ✅ 已完成 | EDD + 13 份 Spec + 离线 UI 原型已归档 |
-| **Phase 0 (M0)** | 技术验证 Spike（S-01 ~ S-04） | 0 / 4 | ⬜ 未开始 | 下一阶段重点，先验证宿主能力再大规模编码 |
+| **Phase 0 (M0)** | 技术验证 Spike（S-01 ~ S-04） | 4 / 4 | ✅ 已完成 | S-01~S-04 真机/模拟器实测全绿，结论已回写 `.trellis/spec/` |
 | **Phase 1 (M1)** | 纯逻辑核心层与 Fixtures 单测 | 0 / 4 | ⬜ 未开始 | 依赖 M0 锁定脚手架 |
 | **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 0 / 6 | ⬜ 未开始 | 首个可上架版本 |
 | **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 0 / 4 | ⬜ 未开始 | 零切窗开发闭环 |
@@ -32,10 +32,10 @@
 | **Prep.1** | Prep | 完成工程设计文档（EDD） | FR-01~09 / NFR | ✅ 已完成 | — | `edd224a` | 2026-11-27 |
 | **Prep.2** | Prep | 初始化 Trellis（Antigravity/`native`）与 13 份项目 Spec | NFR-01~06 | ✅ 已完成 | `00-bootstrap-guidelines` | `4aaaa0d` | 2026-11-27 |
 | **Prep.3** | Prep | 锁定 UI 视觉基线原型、补齐 `.gitignore` 与开发计划 | FR-01 / FR-07 | ✅ 已完成 | `00-bootstrap-guidelines` | `bd5c615` | 2026-11-28 |
-| **0.1** | M0 | 脚手架 + `process:adb` 权限验证（S-01） | NFR-02 / NFR-06 | ⬜ 未开始 | — | — | — |
-| **0.2** | M0 | Gradle 调用策略实测与锁定（S-02） | FR-06 / NFR-04 | ⬜ 未开始 | — | — | — |
-| **0.3** | M0 | `run-exited` + `tasks::begin` 60s 安装验证（S-03） | FR-06 / NFR-01 | ⬜ 未开始 | — | — | — |
-| **0.4** | M0 | `ProcessLog` & WebView `pty-spawn` 清理验证（S-04） | FR-07 / NFR-03 | ⬜ 未开始 | — | — | — |
+| **0.1** | M0 | 脚手架 + `process:adb` 权限验证（S-01） | NFR-02 / NFR-06 | ✅ 已完成 | `11-28-m0-spike-verification` | `947ad57` | 2026-11-28 |
+| **0.2** | M0 | Gradle 调用策略实测与锁定（S-02） | FR-06 / NFR-04 | ✅ 已完成 | `11-28-m0-spike-verification` | `947ad57` | 2026-11-28 |
+| **0.3** | M0 | `run-exited` + `tasks::begin` 60s 安装验证（S-03） | FR-06 / NFR-01 | ✅ 已完成 | `11-28-m0-spike-verification` | `947ad57` | 2026-11-28 |
+| **0.4** | M0 | `ProcessLog` & WebView `pty-spawn` 清理验证（S-04） | FR-07 / NFR-03 | ✅ 已完成 | `11-28-m0-spike-verification` | `947ad57` | 2026-11-28 |
 | **1.1** | M1 | 核心数据模型与 `OToolkitError` / stderr 诊断映射 | FR-01~06 / NFR-05 | ⬜ 未开始 | — | — | — |
 | **1.2** | M1 | `validation.rs` 双防线校验 + `shell_escape_posix` 单测 | FR-03 / NFR-02 | ⬜ 未开始 | — | — | — |
 | **1.3** | M1 | `adb devices -l` / `ip route` 纯解析 + Fixtures 单测 | FR-01 / FR-02 / NFR-04 | ⬜ 未开始 | — | — | — |
@@ -120,21 +120,21 @@ flowchart LR
 
 > 目标：验证 OpenIDEA 宿主 API 实测表现并锁定方案，产出结论同步回写 `.trellis/spec/`。建议 Trellis workflow：`native`。
 
-- [ ] **Step 0.1｜插件脚手架与 `process:adb` 权限验证（S-01）**
+- [x] **Step 0.1｜插件脚手架与 `process:adb` 权限验证（S-01）**
   - **覆盖**：NFR-02、NFR-06
   - **交付物**：初始化 `Cargo.toml`、`plugin.toml`（最小 `required`/`optional` 声明）、最小 `src/lib.rs`；本地安装并实测 `adb devices -l`
   - **验收**：弹出权限确认，批准后正常返回设备列表；`openidea-plugin check` 通过
-- [ ] **Step 0.2｜Gradle 调用策略验证（S-02）**
+- [x] **Step 0.2｜Gradle 调用策略验证（S-02）**
   - **覆盖**：FR-06、NFR-04
-  - **交付物**：在真实 Android 项目实测 `./gradlew`、`process:gradle`、`open_terminal_session` 三种方案，锁定 `android.gradleMode` 默认值
+  - **交付物**：在真实 Android 项目实测 `./gradlew`、`process:gradle`、`open_terminal_session` 三种方案，锁定 `android.gradleMode` 默认值（`"gradle"`，静态 `runDetectors` + 动态 `RunConfigurations`，`open_terminal_session` 同步可用）
   - **验收**：确定至少一种方案稳定编译并正确触发进程退出事件
-- [ ] **Step 0.3｜`run-exited` 链式部署与 60s 超时验证（S-03）**
+- [x] **Step 0.3｜`run-exited` 链式部署与 60s 超时验证（S-03）**
   - **覆盖**：FR-06、NFR-01
-  - **交付物**：验证 `run-exited` 回调内包裹 `tasks::begin` 执行 >30MB APK `adb install -r -t` + `am start`
+  - **交付物**：验证 `run-exited` / `terminal-exited` 回调内包裹 `host::begin_task` 执行 33MB APK `adb install -r -t` + `am start`
   - **验收**：60s 内顺利完成安装并拉起 App，不触发 5s 同步超时
-- [ ] **Step 0.4｜Logcat 流式输出与进程清理验证（S-04）**
+- [x] **Step 0.4｜Logcat 流式输出与进程清理验证（S-04）**
   - **覆盖**：FR-07、NFR-03
-  - **交付物**：实测 `open_log_tab`（`ProcessLog`）与 WebView `pty-spawn` 跑 `adb logcat -v threadtime`，关闭标签页后检查 `ps`
+  - **交付物**：实测 `open_log_tab`（`ProcessLog`）与 WebView `pty-spawn` 跑 `adb logcat -v threadtime -T 100/200`（带即时 `pty-ack`），关闭标签页后检查 `ps`
   - **验收**：实时流无丢行、关闭标签页后零残留僵尸 `adb` 进程；把 S-01~S-04 结论更新至 `.trellis/spec/`
 
 ---

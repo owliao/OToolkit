@@ -22,9 +22,9 @@ WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗�
 | 类别 | 典型动作 | 托管方式 |
 | :--- | :--- | :--- |
 | **短耗时同步（< 5s）** | `devices.refresh`、`app.start/restart/clearData/kill`、`app.permissions`、`app.deepLink`、`device.layoutBounds` | 同步执行 + 刷新视图/通知 |
-| **中耗时非交互（5s–60s）** | `wifi.connectUsb`、`wifi.pair`、`app.uninstall`、`device.screenshot`、`adb install` | **必须包裹 `tasks::begin`**（超时放宽至 60s） |
-| **交互/长生命周期进程** | `device.shell`、`device.scrcpy`、`emulator` | **必须交由 `host::open_terminal`** 托管，关标签即杀进程 |
-| **编译与实时日志** | Gradle assemble、M2 Logcat、M3 Logcat | `host::start_run`（Run 面板）、`host::open_log_tab`（`ProcessLog`）、WebView `pty-spawn` |
+| **中耗时非交互（5s–60s）** | `wifi.connectUsb`、`wifi.pair`、`app.uninstall`、`device.screenshot`、`adb install` | **必须包裹 `host::begin_task(title, cancellable)`**（超时放宽至 60s；调用 `task.report(...)` / `task.is_cancelled()` 续期，drop 结束；M0 S-03 实测 33MB APK 安装+启动通过） |
+| **交互/长生命周期进程** | `device.shell`、`device.scrcpy`、`emulator` | **必须交由 `host::open_terminal`** / `host::open_terminal_session` 托管，关标签即杀进程 |
+| **编译与实时日志** | Gradle assemble、M2 Logcat、M3 Logcat | `host::start_run`（Run 面板，`[[contributes.runDetectors]]`）、`host::open_log_tab`（`ProcessLog`，**必须带 `-T 200`**）、WebView `pty-spawn`（**必须带 `-T 100` + `pty-ack`**） |
 
 ---
 
@@ -52,13 +52,19 @@ WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗�
 
 ---
 
-## 5. Gradle Build & Run 并发防重入（`src/runner/gradle_run.rs`）
+## 5. Gradle Build & Run 契约与并发防重入（`src/runner/gradle_run.rs`，M0 S-02/S-03 实测锁定）
 
-- `AndroidOToolkit.pending_deploys` 以 `module_gradle_path`（如 `":app"`）为键，仅保留该模块**最新一次** `PendingDeployPipeline`（含 `run_id`）。
-- 在 `on_event(run-exited { id, status, killed })` 中：
-  1. 仅当 `pending_deploys` 中存在匹配该 `run_id` 的记录时才继续，并**立即 `remove`**；旧 `run_id` 退出时静默忽略，防止把旧产物错装到设备。
-  2. 若 `status != 0` 或 `killed == true`，提示构建失败/已取消并中止安装。
-  3. 仅当 `status == 0` 时进入 `find_built_apk()` → `tasks::begin` 执行 `adb install -r -t` → `am start`。
+- **静态 Detector + 动态 RunConfigurations 双注册（CRITICAL）**：
+  - OpenIDEA 的动态 `RunConfigurations` 仅在用户打开顶部 Run 下拉框（`ops::run::configs`）时刷新缓存；从侧边栏或命令直接调用 `host::start_run` 若目标为动态 ID，在未打开过下拉框或插件 Reload 后会返回 `not found: no owned run configuration with this id`。
+  - **正确模式**：在 `plugin.toml` 中声明静态 `[[contributes.runDetectors]]`（`id = "android-gradle"`、`command = "gradle"`、`args = []`），命令/侧边栏一律调用 `host::start_run("android-gradle", &[variant_task], false)` 透传动态任务参数；同时保留 `RunConfigurations` 导出为顶部 Run 下拉框提供分变体入口。
+  - **备选验证通道**：`host::open_terminal_session(key, title, &Command::new("gradle").arg(task))` + `Event::terminal_exited()` 在 M0 S-02/S-03 中同样实测通过，可作为 `android.gradleMode = "terminal"` 备选方案。
+  - **禁止 `./gradlew` 直调**：OpenIDEA `Capability::from_str` 拒绝相对路径 `process:./gradlew`，故严禁尝试在 `PluginRunConfiguration.program` 中传 `./gradlew`。
+- **`pending_deploys` 并发防重入**：
+  - `AndroidOToolkit.pending_deploys` 以 `module_gradle_path`（如 `":app"`）为键，仅保留该模块**最新一次** `PendingDeployPipeline`（含 `run_id`）。
+  - 在 `Plugin::handle_events(&mut self, events: &[Event], ctx: &Invocation)` 中通过 `event.run_exited()` / `event.terminal_exited()` 接收本插件拥有的完成事件（无需 `events` 权限，且跨 WASM 空闲回收仍送达）：
+    1. 仅当 `pending_deploys` 中存在匹配该 `run_id` 的记录时才继续，并**立即 `remove`**；旧 `run_id` 退出时静默忽略，防止把旧产物错装到设备。
+    2. 若 `status != Some(0)` 或 `killed/closed == true`，提示构建失败/已取消并中止安装。
+    3. 仅当 `status == Some(0)` 时进入 `find_built_apk()` → `host::begin_task(...)` 执行 `adb install -r -t` → `am start`。
 
 ---
 

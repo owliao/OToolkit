@@ -55,10 +55,13 @@ web/logcat/
 
 ---
 
-## 4. OpenIDEA CSS Design Tokens 绑定
+## 4. OpenIDEA CSS Design Tokens 绑定（M0 实测确认，API 1.18）
 
-优先复用 OpenIDEA `src/styles/tokens.css` 注入的宿主变量（以 M0/M3 实测为准，并在 `style.css` 提供合理 fallback）：
-- 背景层次：`--bg-app`、`--bg-editor`、`--bg-toolbar`、`--bg-field`、`--bg-popup`
-- 文本与边框：`--fg-primary`、`--fg-muted`、`--border`、`--border-subtle`
-- 强调与圆角：`--accent`、`--radius-*`
-- 日志级别色标（`V` / `D` / `I` / `W` / `E` / `F`）：分别为亮色主题与暗色主题提供高对比度语义色，确保默认亮/暗与第三方主题（如 Catppuccin）下均清晰可读。
+OpenIDEA 在沙箱 WebView 根节点自动注入 `data-theme="light|dark"`、`openidea.theme`（`{ dark, vars }`）、`openidea.onThemeChange(fn)` 与以下标准 CSS 变量（所有样式必须引用这些官方变量并提供 fallback）：
+- **背景层次**：`--openidea-bg`、`--openidea-bg-elevated`、`--openidea-bg-hover`、`--openidea-bg-selected`、`--openidea-bg-input`
+- **文本与边框**：`--openidea-fg`、`--openidea-fg-strong`、`--openidea-fg-muted`、`--openidea-border`、`--openidea-focus-ring`、`--openidea-link`
+- **强调与状态色**：`--openidea-accent`、`--openidea-fg-on-accent`、`--openidea-danger`、`--openidea-warning`、`--openidea-success`、`--openidea-info`
+- **字体与字号**：`--openidea-font-ui`、`--openidea-font-mono`、`--openidea-font-size`
+- **日志级别色标（`V` / `D` / `I` / `W` / `E` / `F`）**：基于 `data-theme="light|dark"` 分别为亮/暗及第三方主题提供高对比度语义色。
+
+> **开发调试 Gotcha（M0 实测）**：底部 Tool Window 点 `—` 最小化不会卸载 WebView `<iframe>`，且仅对 linked 插件点 `Reload` 时 WebKit 可能保留旧缓存的 `web/` HTML。修改 `web/` 前端资源后须先 **Disable → Enable** 插件或重启 OpenIDEA 才可确保加载新版页面。
