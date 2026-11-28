@@ -17,8 +17,9 @@ All-in-one Android device debugging & workflow plugin for **OpenIDEA** — bring
   - Automatic `adb install -r -t` inside `host::begin_task` (60s budget) with one-click recovery for **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`** (uninstall & reinstall) and **`INSTALL_FAILED_VERSION_DOWNGRADE`** (`-d` or uninstall & reinstall), followed by automatic launch (`am start` + `monkey` fallback).
 - **📦 Right-Click `.apk` Installation (M2)**
   - Right-click any `.apk` in the Project View (**`Android: Install APK on Device`**) — or invoke from Command Palette with the native file picker — to install directly onto the active device with full conflict recovery.
-- **🪵 Native `ProcessLog` Real-Time Logcat (M2)**
-  - Zero-blocking OpenIDEA `ProcessLog` tabs (`adb logcat -v threadtime -T 200`) with 4 presets: **App Only** (`pidof -s <pkg>`, automatic fallback to All when stopped), **All** (honoring `android.logcat.defaultLevel`), **Errors Only (`*:E`)**, and **Crash Buffer (`-b crash`)**, plus live tab toggles and zero zombie `adb` processes.
+- **🪵 Color-Coded Real-Time Logcat (M2)**
+  - Managed OpenIDEA Terminal sessions (`adb logcat -v color,threadtime -T 200`) with native ANSI level coloring (`V`/`D` blue/`I` green/`W` yellow/`E·F` red) and zero zombie `adb` processes.
+  - Defaults to filtering the active Android package (`pidof -s <pkg>`), with one-click **Start & Attach Logcat** when the app is not yet running, plus **All** (honoring `android.logcat.defaultLevel`), **Errors Only (`*:E`)**, and **Crash Buffer (`-b crash`)** presets.
 
 - **📱 Zero-Blocking Device Center (`android.devices`)**
   - Lists connected **USB**, **Wi-Fi**, and **Emulator** devices with model, Android version, transport badge, and authorization status.
@@ -41,7 +42,7 @@ All-in-one Android device debugging & workflow plugin for **OpenIDEA** — bring
 - **📷 Binary-Safe Screenshot, ADB Shell & Native Logcat**
   - **Screenshot**: device temp relay (`screencap -p /data/local/tmp/openidea_cap.png` → `pull` → unconditional `rm -f` cleanup) and automatic preview open.
   - **ADB Shell**: interactive `adb -s <serial> shell` in a managed OpenIDEA Terminal tab.
-  - **Logcat**: native OpenIDEA `ProcessLog` tab (`adb logcat -v threadtime -T 200`) with optional current-app PID filter, `Errors Only (*:E)`, and `Crash Buffer (-b crash)` toggles.
+  - **Logcat**: ANSI-colored OpenIDEA Terminal session (`adb logcat -v color,threadtime -T 200`) defaulting to the active package's PID (with 1-click Start & Attach when stopped), plus `All`, `Errors Only (*:E)`, and `Crash Buffer (-b crash)` presets.
 - **🖥 Scrcpy Screen Mirroring (Optional)**
   - Launches `scrcpy` in a per-device OpenIDEA Terminal tab (closing the tab terminates `scrcpy` cleanly) with configurable `maxSize`, `bitRate`, `stayAwake`, `turnScreenOff`, and `alwaysOnTop`.
   - Gracefully degrades with installation guidance when `scrcpy` is not installed or `optional:process:scrcpy` is not granted.

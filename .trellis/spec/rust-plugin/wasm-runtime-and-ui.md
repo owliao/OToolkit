@@ -24,7 +24,7 @@ WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗�
 | **短耗时同步（< 5s）** | `devices.refresh`、`app.start/restart/clearData/kill`、`app.permissions`、`app.deepLink`、`device.layoutBounds` | 同步执行 + 刷新视图/通知 |
 | **中耗时非交互（5s–60s）** | `wifi.connectUsb`、`wifi.pair`、`app.uninstall`、`device.screenshot`、`adb install` | **必须包裹 `host::begin_task(title, cancellable)`**（超时放宽至 60s；调用 `task.report(...)` / `task.is_cancelled()` 续期，drop 结束；M0 S-03 实测 33MB APK 安装+启动通过） |
 | **交互/长生命周期进程** | `device.shell`、`device.scrcpy`、`emulator` | **必须交由 `host::open_terminal`** / `host::open_terminal_session` 托管，关标签即杀进程 |
-| **编译与实时日志** | Gradle assemble、M2 Logcat、M3 Logcat | `host::start_run`（Run 面板，`[[contributes.runDetectors]]`）、`host::open_log_tab`（`ProcessLog`，**必须带 `-T 200`**）、WebView `pty-spawn`（**必须带 `-T 100` + `pty-ack`**） |
+| **编译与实时日志** | Gradle assemble、M2 Logcat、M3 Logcat | `host::start_run`（Run 面板，`[[contributes.runDetectors]]`）、`host::open_terminal_session`（M2 彩色 Logcat，**必须带 `-v color,threadtime -T 200`**；注意 OpenIDEA `PluginLogEditor`/`open_log_tab` 会剥离 ANSI 且仅高亮全词 `ERROR`/`WARN`/`INFO`，不识别单字母 `E`/`W`/`I`/`D`）、WebView `pty-spawn`（**必须带 `-T 100` + `pty-ack`**） |
 
 ---
 
@@ -66,7 +66,7 @@ WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗�
   - `AndroidOToolkit.pending_deploys` 以 `module_gradle_path`（如 `":app"`）为键，仅保留该模块**最新一次** `PendingDeployPipeline`（含 `run_id`）。
   - 在 `Plugin::handle_events(&mut self, events: &[Event], ctx: &Invocation)` 中通过 `event.run_exited()` / `event.terminal_exited()` 接收本插件拥有的完成事件（无需 `events` 权限，且跨 WASM 空闲回收仍送达）：
     1. 仅当 `pending_deploys` 中存在匹配该 `run_id` 的记录时才继续，并**立即 `remove`**；旧 `run_id` 退出时静默忽略，防止把旧产物错装到设备。
-    2. 顶部 Run 下拉框直接触发的动态配置使用确定性 ID 编码 `android-run::<module_gradle_path>::<variant_name>`（Phase 3 落地）：当 `run_id` 不在 `pending_deploys` 但 `exited.config` 匹配该编码且该模块无更新的 `pending_deploys` 记录时，同样触发链式装包与启动。
+    2. 顶部 Run 下拉框直接触发的动态配置 ID **必须严格符合 OpenIDEA `validate_item_id` 规则**（仅允许小写 `[a-z0-9._-]`、最长 64 字节、**禁止冒号 `:` 与大写字母**，如 `android-run.app.debug`；违反规则会导致宿主静默丢弃整批动态配置！）。在 `RunConfigurations::configurations(project_root)` 中优先通过 `host::projects()` 按规范化根路径查找项目，再回退 `host::project_of` / `host::invoking_project`；在 `handle_events` 中通过 `find_module_variant_by_config_id` 匹配 `exited.config` 触发链式部署。
     3. 若 `status != Some(0)` 或 `killed/closed == true`，提示构建失败/已取消并中止安装。
     4. 仅当 `status == Some(0)` 时进入 `find_built_apk()` → `host::begin_task(...)` 执行 `adb install -r -t`（含 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` / `INSTALL_FAILED_VERSION_DOWNGRADE` 一键恢复）→ `am start`。
 

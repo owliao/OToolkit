@@ -21,7 +21,7 @@
 | **Phase 0 (M0)** | 技术验证 Spike（S-01 ~ S-04） | 4 / 4 | ✅ 已完成 | S-01~S-04 真机/模拟器实测全绿，结论已回写 `.trellis/spec/` |
 | **Phase 1 (M1)** | 纯逻辑核心层与 Fixtures 单测 | 4 / 4 | ✅ 已完成 | 41 单测 + `clippy` + `openidea-plugin check/build` 全绿（`273.9 KiB`） |
 | **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 6 / 6 | ✅ 已完成 | 68 单测（含 `MockHost`）+ `clippy` + `openidea-plugin build/check` 全绿（`458.3 KiB`）；待手工真机回归 & `pack` 上架 |
-| **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 4 / 4 | ✅ 已完成 | 80 单测 + `clippy` + `openidea-plugin build/check` 全绿（`546.4 KiB`）；Gradle Run/冲突恢复/Logcat 预设/APK 右键安装齐备 |
+| **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 4 / 4 | ✅ 已完成 | 80 单测 + `clippy` + `openidea-plugin build/check` 全绿（`548.9 KiB`）；真机/模拟器实测通过（Run 配置/ANSI 分级着色包名 Logcat/APK 安装） |
 | **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 0 / 5 | ⬜ 未开始 | 对齐 `docs/ui-prototype.html` |
 | **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 0 / 3 | ⏸ 暂缓 | 按社区反馈排期 |
 
@@ -47,7 +47,7 @@
 | **2.5** | M1 | `Body::Tree` 零阻塞侧边栏视图与 Key 路由分发 | FR-01~05 / NFR-01 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
 | **2.6** | M1 | 双主题图标、`README.md`、门禁验证与 `v0.1.0` 打包准备 | NFR-06 | ✅ 已完成 | `11-28-m1-host-adapter-and-mvp` | `63c6c21` | 2026-11-28 |
 | **3.1** | M2 | 轻量 Gradle Build & Run 流水线（防重入 + 签名恢复） | FR-06 / NFR-01 / NFR-05 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
-| **3.2** | M2 | 原生 `ProcessLog` 实时 Logcat（PID/Errors/Crash 预设） | FR-07 / NFR-03 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
+| **3.2** | M2 | 实时 ANSI 着色 Logcat（默认包名 PID / Start&Attach / Errors / Crash） | FR-07 / NFR-03 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
 | **3.3** | M2 | `.apk` 右键 `projectView.context` 直接安装 | FR-04 / NFR-01 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
 | **3.4** | M2 | M2 闭环验证、提示去重修复与 `v0.2.0` 发布准备 | FR-06 / FR-07 | ✅ 已完成 | `11-28-m2-gradle-run-and-logcat` | `8fa99dc` | 2026-11-28 |
 | **4.1** | M3 | `web/logcat/` 零打包界面与 OpenIDEA Theme Tokens | FR-07 / NFR-02 | ⬜ 未开始 | — | — | — |
