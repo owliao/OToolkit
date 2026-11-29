@@ -238,3 +238,41 @@ Implemented persistent zero-bundler Vanilla WebView Logcat with ring buffer, thr
 ### Next Steps
 
 - Evaluate Phase 5 (M4) ecosystem extensions (VectorDrawable preview/SVG, libs.versions.toml Version Catalog, strings.xml i18n table)
+
+
+## Session 7: Phase 5 (M4 Step 5.1): VectorDrawable Live Preview & SVG Converter
+<!-- trellis-session: v=2 fp=d12b7ee5a17b182a -->
+
+**Date**: 2026-11-29
+**Task**: Phase 5 (M4 Step 5.1): VectorDrawable Live Preview & SVG Converter
+**Branch**: `main`
+
+### Summary
+
+Implemented hybrid dual-mount VectorDrawable WebView Custom Editor (split preview for ic_/vd_/vec_*.xml + Open With for *.xml), pure-Rust quick-xml VectorDrawable <-> SVG converter, and Project View conversion commands; verified live in OpenIDEA.
+
+### Main Changes
+
+- Added src/tools/vector.rs and tests/vector_converter_tests.rs for bidirectional Android VectorDrawable XML <-> SVG conversion (groups, transforms, clip-path, trimPath, aapt gradients, ARGB colors, SVG primitives)
+- Added web/vector/{index.html,style.css,converter.js,app.js} using window.openidea.document.{get,onChange,replace} + createElementNS safe SVG rendering with zero innerHTML and OpenIDEA theme tokens
+- Registered android.vector-split, android.vector-preview customEditors and vector.svg-to-xml / vector.xml-to-svg commands in plugin.toml and src/lib.rs with optional project.write fallback to ContentTab
+- Created M4 parent task tree (5.1/5.2/5.3) and synced Custom Editor findings into .trellis/spec/webview/vanilla-ui-and-tokens.md
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `74be03d` | feat(m4): add VectorDrawable live preview custom editor and bidirectional SVG converter |
+| `0b1b457` | docs(m4): update WebView Custom Editor spec, roadmap, and M4 task plans |
+
+### Testing
+
+- [OK] cargo test (94 passed), cargo clippy --all-targets -- -D warnings (0 warnings), node JS converter suite (passed), static audit (0 prod unwrap/expect, 0 innerHTML, 0 regex), openidea-plugin build (735.2 KiB) & check (0 warnings)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Plan and implement Phase 5 (M4 Step 5.2): libs.versions.toml Version Catalog navigation, hover, inlay hints, and completion
