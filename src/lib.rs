@@ -4,6 +4,7 @@ pub mod models;
 pub mod project;
 pub mod runner;
 pub mod state;
+pub mod tools;
 pub mod validation;
 pub mod views;
 
@@ -11,8 +12,8 @@ use std::collections::{HashMap, HashSet};
 
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
-    Context, Error, Event, FileDialog, FileFilter, Invocation, NotificationLevel, PickItem, Plugin,
-    PluginRunConfiguration, RunConfigurations, host, register_plugin,
+    ContentTab, Context, Error, Event, FileDialog, FileFilter, Invocation, NotificationLevel,
+    PickItem, Plugin, PluginRunConfiguration, RunConfigurations, host, register_plugin,
 };
 
 use crate::adb::actions;
@@ -24,6 +25,7 @@ use crate::models::{
 };
 use crate::project::normalize_activity_name;
 use crate::runner::{emulator, gradle_run, scrcpy};
+use crate::tools::vector;
 use crate::validation::{
     validate_activity_name, validate_apk_path, validate_deep_link, validate_package_name,
     validate_serial,
@@ -1517,8 +1519,117 @@ impl AndroidOToolkit {
             "device.logcat" => self.cmd_open_logcat_default(Some(ctx)),
             "device.shell" => self.cmd_open_shell(None, Some(ctx)),
             "device.screenshot" => self.cmd_take_screenshot(None, Some(ctx)),
+            "vector.svg-to-xml" => self.cmd_svg_to_vector_xml(ctx, arg),
+            "vector.xml-to-svg" => self.cmd_vector_xml_to_svg(ctx, arg),
             _ => Err(Error::NotFound(format!("Unknown command: {id}"))),
         }
+    }
+
+    fn cmd_svg_to_vector_xml(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<String, Error> {
+        let project = ctx
+            .project()
+            .or_else(host::invoking_project)
+            .ok_or_else(|| Error::Invalid("Open an Android project to convert SVG files.".into()))?;
+        let source_path = match extract_path_with_ext(ctx, arg, ".svg") {
+            Some(p) => p,
+            None => match host::pick_file(
+                "Select SVG File to Convert to VectorDrawable XML",
+                &FileDialog {
+                    save: false,
+                    name: None,
+                    filters: vec![FileFilter {
+                        name: "SVG Vector".into(),
+                        extensions: vec!["svg".into()],
+                    }],
+                },
+            )? {
+                Some(p) => p,
+                None => return Err(Error::Cancelled),
+            },
+        };
+
+        let svg_text = project.read_file(&source_path).map_err(|err| {
+            Error::Failed(format!(
+                "Cannot read SVG file '{source_path}' inside the open project: {err}"
+            ))
+        })?;
+        let doc = vector::parse_svg(&svg_text)
+            .map_err(|err| Error::Invalid(format!("Failed to parse SVG: {err}")))?;
+        let xml_out = vector::vector_to_android_xml(&doc);
+
+        let stem = file_stem_of(&source_path);
+        let android_name = vector::sanitize_android_drawable_name(stem);
+        let target_file_name = format!("{android_name}.xml");
+        let target_path = replace_file_name(&source_path, &target_file_name);
+
+        let delivered = deliver_converted_file(
+            &project,
+            &target_path,
+            &target_file_name,
+            "xml",
+            &xml_out,
+            &doc.warnings,
+        )?;
+        self.last_status = delivered.clone();
+        Ok(delivered)
+    }
+
+    fn cmd_vector_xml_to_svg(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<String, Error> {
+        let project = ctx
+            .project()
+            .or_else(host::invoking_project)
+            .ok_or_else(|| {
+                Error::Invalid("Open an Android project to convert VectorDrawable XML files.".into())
+            })?;
+        let source_path = match extract_path_with_ext(ctx, arg, ".xml") {
+            Some(p) => p,
+            None => match host::pick_file(
+                "Select VectorDrawable XML to Convert to SVG",
+                &FileDialog {
+                    save: false,
+                    name: None,
+                    filters: vec![FileFilter {
+                        name: "Android VectorDrawable XML".into(),
+                        extensions: vec!["xml".into()],
+                    }],
+                },
+            )? {
+                Some(p) => p,
+                None => return Err(Error::Cancelled),
+            },
+        };
+
+        let xml_text = project.read_file(&source_path).map_err(|err| {
+            Error::Failed(format!(
+                "Cannot read XML file '{source_path}' inside the open project: {err}"
+            ))
+        })?;
+        let doc = vector::parse_vector_drawable(&xml_text)
+            .map_err(|err| Error::Invalid(format!("Cannot convert XML to SVG: {err}")))?;
+        let svg_out = vector::vector_to_svg(&doc);
+
+        let stem = file_stem_of(&source_path);
+        let target_file_name = format!("{stem}.svg");
+        let target_path = replace_file_name(&source_path, &target_file_name);
+
+        let delivered = deliver_converted_file(
+            &project,
+            &target_path,
+            &target_file_name,
+            "xml",
+            &svg_out,
+            &doc.warnings,
+        )?;
+        self.last_status = delivered.clone();
+        Ok(delivered)
     }
 
     fn execute_deploy_pipeline(
@@ -1583,26 +1694,37 @@ pub fn format_error_with_hint(err: &OToolkitError, program: &str) -> String {
 }
 
 fn extract_apk_from_invocation(ctx: &Invocation, arg: Option<&str>) -> Option<String> {
+    extract_path_with_ext(ctx, arg, ".apk")
+}
+
+fn extract_path_with_ext(ctx: &Invocation, arg: Option<&str>, ext: &str) -> Option<String> {
+    let ext_lower = ext.to_ascii_lowercase();
     for path in ctx.selected_paths() {
         let trimmed = path.trim();
-        if trimmed.to_ascii_lowercase().ends_with(".apk") {
+        if trimmed.to_ascii_lowercase().ends_with(&ext_lower) {
             return Some(trimmed.to_owned());
         }
     }
+    if let Some(editor) = ctx.editor() {
+        let p = editor.path();
+        if p.to_ascii_lowercase().ends_with(&ext_lower) {
+            return Some(p);
+        }
+    }
     if let Some(raw) = arg.map(str::trim).filter(|s| !s.is_empty()) {
-        if raw.to_ascii_lowercase().ends_with(".apk") {
+        if raw.to_ascii_lowercase().ends_with(&ext_lower) {
             return Some(raw.to_owned());
         }
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
             if let Some(p) = val.get("path").and_then(|v| v.as_str())
-                && p.trim().to_ascii_lowercase().ends_with(".apk")
+                && p.trim().to_ascii_lowercase().ends_with(&ext_lower)
             {
                 return Some(p.trim().to_owned());
             }
             if let Some(arr) = val.get("paths").and_then(|v| v.as_array()) {
                 for item in arr {
                     if let Some(p) = item.as_str()
-                        && p.trim().to_ascii_lowercase().ends_with(".apk")
+                        && p.trim().to_ascii_lowercase().ends_with(&ext_lower)
                     {
                         return Some(p.trim().to_owned());
                     }
@@ -1611,6 +1733,86 @@ fn extract_apk_from_invocation(ctx: &Invocation, arg: Option<&str>) -> Option<St
         }
     }
     None
+}
+
+fn file_stem_of(path: &str) -> &str {
+    let normalized = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    normalized
+        .rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("vector")
+}
+
+fn replace_file_name(path: &str, new_file_name: &str) -> String {
+    if let Some(idx) = path.rfind(['/', '\\']) {
+        format!("{}/{new_file_name}", &path[..idx])
+    } else {
+        new_file_name.to_owned()
+    }
+}
+
+fn deliver_converted_file(
+    project: &openidea_plugin::Project,
+    target_path: &str,
+    target_file_name: &str,
+    language: &str,
+    content: &str,
+    warnings: &[String],
+) -> Result<String, Error> {
+    let warn_suffix = if warnings.is_empty() {
+        String::new()
+    } else {
+        format!(" ({} warning(s))", warnings.len())
+    };
+
+    if project.exists(target_path).unwrap_or(false) {
+        let confirmed = host::confirm(
+            "Overwrite Existing File?",
+            &format!("'{target_file_name}' already exists. Overwrite it with the converted output?"),
+        )?;
+        if !confirmed {
+            return Err(Error::Cancelled);
+        }
+    }
+
+    match project.write_file(target_path, content) {
+        Ok(()) => {
+            let _ = host::open_location(target_path, 0, 0);
+            let msg = format!("Converted and saved {target_file_name}{warn_suffix}");
+            host::notify(
+                if warnings.is_empty() {
+                    NotificationLevel::Info
+                } else {
+                    NotificationLevel::Warning
+                },
+                "Android OToolkit: Vector Converter",
+                &msg,
+            );
+            Ok(msg)
+        }
+        Err(Error::Denied(_)) | Err(Error::Invalid(_)) => {
+            host::open_content_tab(&ContentTab {
+                key: format!("android-vector-convert-{target_file_name}"),
+                title: target_file_name.to_owned(),
+                file_name: Some(target_file_name.to_owned()),
+                language: Some(language.to_owned()),
+                content: content.to_owned(),
+                read_only: false,
+                actions: Vec::new(),
+            })?;
+            let msg = format!(
+                "Opened converted {target_file_name} in a temporary tab (grant optional project.write to save directly){warn_suffix}"
+            );
+            host::notify(
+                NotificationLevel::Info,
+                "Android OToolkit: Vector Converter",
+                &msg,
+            );
+            Ok(msg)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 impl Plugin for AndroidOToolkit {
@@ -2545,5 +2747,65 @@ android {
             mock.finish_terminal("android-emulator-medium_phone_api_37.0")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn vector_svg_to_xml_command_writes_sanitized_drawable_when_write_granted() {
+        let mock = MockHost::install().with_capabilities(&[
+            "project.read",
+            "project.write",
+            "storage",
+            "process:adb",
+        ]);
+        mock.set_project_root(Some("/work/demo"));
+        mock.add_file(
+            "app/src/main/res/drawable/My-Arrow.svg",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5,12L19,12" stroke="#FF0000" stroke-width="2"/></svg>"##,
+        );
+        mock.select_paths(&["/work/demo/app/src/main/res/drawable/My-Arrow.svg"]);
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        let msg = plugin
+            .run_command("vector.svg-to-xml", &inv, None)
+            .expect("svg-to-xml")
+            .expect("some");
+        assert!(msg.contains("my_arrow.xml"));
+
+        let written = inv
+            .project()
+            .expect("project")
+            .read_file("app/src/main/res/drawable/my_arrow.xml")
+            .expect("written xml");
+        assert!(written.contains("<vector"));
+        assert!(written.contains("android:pathData=\"M5,12L19,12\""));
+    }
+
+    #[test]
+    fn vector_xml_to_svg_falls_back_to_content_tab_when_write_denied() {
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/demo"));
+        mock.add_file(
+            "app/src/main/res/drawable/ic_star.xml",
+            r##"<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFD700" android:pathData="M12,2L15,9L22,9L17,14L19,21L12,17L5,21L7,14L2,9L9,9Z"/></vector>"##,
+        );
+        mock.select_paths(&["/work/demo/app/src/main/res/drawable/ic_star.xml"]);
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        let msg = plugin
+            .run_command("vector.xml-to-svg", &inv, None)
+            .expect("xml-to-svg")
+            .expect("some");
+        assert!(msg.contains("temporary tab"));
     }
 }

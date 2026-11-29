@@ -60,10 +60,35 @@ title = "Android Logcat"
 location = "bottom"
 web = "web/logcat/index.html"
 
+# ---------- Custom Editors (M4 Step 5.1) ----------
+[[contributes.customEditors]]
+id = "android.vector-split"
+title = "VectorDrawable Preview"
+patterns = ["ic_*.xml", "vd_*.xml", "vec_*.xml"]
+priority = "default"
+layout = "split"
+web = "web/vector/index.html"
+
+[[contributes.customEditors]]
+id = "android.vector-preview"
+title = "Android VectorDrawable Preview"
+patterns = ["*.xml"]
+priority = "option"
+layout = "tab"
+web = "web/vector/index.html"
+
 # ---------- Menus ----------
 [[contributes.menus]]
 menu = "projectView.context"
 command = "apk.install"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "vector.svg-to-xml"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "vector.xml-to-svg"
 
 # ---------- Commands (all lowercase kebab-case per OpenIDEA check) ----------
 [[contributes.commands]]
@@ -174,4 +199,14 @@ category = "Android"
 [[contributes.commands]]
 id = "device.screenshot"
 title = "Android: Take Screenshot"
+category = "Android"
+
+[[contributes.commands]]
+id = "vector.svg-to-xml"
+title = "Android: Convert SVG to VectorDrawable XML"
+category = "Android"
+
+[[contributes.commands]]
+id = "vector.xml-to-svg"
+title = "Android: Convert VectorDrawable XML to SVG"
 category = "Android"

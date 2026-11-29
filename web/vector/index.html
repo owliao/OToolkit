@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Android VectorDrawable Preview</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="toolbar" role="toolbar" aria-label="VectorDrawable Preview Controls">
+      <div class="toolbar-group">
+        <div class="segmented" role="group" aria-label="Canvas Background">
+          <button type="button" class="seg-btn active" data-bg="checker" title="Checkerboard background">Checker</button>
+          <button type="button" class="seg-btn" data-bg="light" title="Light background">Light</button>
+          <button type="button" class="seg-btn" data-bg="dark" title="Dark background">Dark</button>
+          <button type="button" class="seg-btn" data-bg="theme" title="IDE Theme background">Theme</button>
+        </div>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <button type="button" id="btn-zoom-out" class="icon-btn" title="Zoom Out (-)">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 8h9"/></svg>
+        </button>
+        <button type="button" id="btn-zoom-fit" class="text-btn zoom-pill" title="Fit to viewport (0)">Fit</button>
+        <button type="button" id="btn-zoom-in" class="icon-btn" title="Zoom In (+)">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3.5v9M3.5 8h9"/></svg>
+        </button>
+        <button type="button" id="btn-zoom-1x" class="text-btn" title="Actual dp size (1:1)">1:1</button>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <button type="button" id="btn-grid" class="icon-btn" title="Toggle Viewport Bounds &amp; Grid" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="12" height="12" rx="1"/><path d="M6 2v12M10 2v12M2 6h12M2 10h12"/></svg>
+        </button>
+
+        <label class="tint-control" title="Override Vector Tint / Unresolved Theme Color">
+          <input type="checkbox" id="chk-tint" />
+          <input type="color" id="inp-tint" value="#4C8BF5" aria-label="Tint preview color" />
+          <span>Tint</span>
+        </label>
+      </div>
+
+      <div class="toolbar-group toolbar-right">
+        <button type="button" id="btn-import-svg" class="text-btn primary" title="Import an SVG file and convert to VectorDrawable XML">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5v7.5M5 7l3 3 3-3M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"/></svg>
+          <span>Import SVG</span>
+        </button>
+        <button type="button" id="btn-copy-svg" class="text-btn" title="Copy converted SVG to clipboard">Copy SVG</button>
+        <button type="button" id="btn-export-svg" class="text-btn" title="Export as standalone .svg file">Export SVG</button>
+      </div>
+    </header>
+
+    <section id="import-banner" class="import-banner hidden" aria-live="polite">
+      <div class="import-banner-info">
+        <strong id="import-title">SVG Imported</strong>
+        <span id="import-meta" class="muted"></span>
+      </div>
+      <div class="import-banner-actions">
+        <button type="button" id="btn-apply-import" class="text-btn primary">Apply to Editor</button>
+        <button type="button" id="btn-copy-import-xml" class="text-btn">Copy XML</button>
+        <button type="button" id="btn-save-import-xml" class="text-btn">Save .xml</button>
+        <button type="button" id="btn-cancel-import" class="text-btn">Cancel</button>
+      </div>
+    </section>
+
+    <main id="stage" class="stage bg-checker" tabindex="0" aria-label="VectorDrawable Canvas">
+      <div id="canvas-viewport" class="canvas-viewport">
+        <div id="artboard" class="artboard">
+          <div id="svg-mount" class="svg-mount"></div>
+          <div id="bounds-overlay" class="bounds-overlay hidden" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <div id="state-card" class="state-card hidden" role="status">
+        <div class="state-card-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 12h8M12 8v8"/></svg>
+        </div>
+        <h2 id="state-title" class="state-title">Loading VectorDrawable…</h2>
+        <p id="state-desc" class="state-desc"></p>
+        <div class="state-actions">
+          <button type="button" id="btn-state-import" class="text-btn primary">Import SVG &amp; Convert…</button>
+        </div>
+      </div>
+    </main>
+
+    <section id="warnings-drawer" class="warnings-drawer hidden" aria-label="Conversion Warnings">
+      <div class="warnings-header">
+        <span>Diagnostics &amp; Warnings</span>
+        <button type="button" id="btn-close-warnings" class="icon-btn" title="Close warnings">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+      <ul id="warnings-list" class="warnings-list"></ul>
+    </section>
+
+    <footer class="statusbar">
+      <div class="status-left">
+        <span id="stat-file" class="status-item mono">untitled.xml</span>
+        <span id="stat-size" class="status-item"></span>
+        <span id="stat-viewport" class="status-item"></span>
+        <span id="stat-counts" class="status-item"></span>
+      </div>
+      <div class="status-right">
+        <span id="stat-toast" class="status-toast"></span>
+        <button type="button" id="btn-warnings" class="warnings-pill hidden" title="Inspect warnings"></button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="converter.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
