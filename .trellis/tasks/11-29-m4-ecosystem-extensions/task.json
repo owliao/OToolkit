@@ -1,0 +1,30 @@
+{
+  "id": "m4-ecosystem-extensions",
+  "name": "m4-ecosystem-extensions",
+  "title": "Phase 5 (M4): Android Ecosystem Extensions (v0.4.0)",
+  "description": "Parent task tracking Phase 5 (M4) Android ecosystem extensions: VectorDrawable preview & SVG converter, libs.versions.toml Version Catalog intelligence, and strings.xml multi-language editor.",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "owliao",
+  "assignee": "owliao",
+  "createdAt": "2026-11-29",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "11-29-m4-vectordrawable-preview",
+    "11-29-m4-version-catalog",
+    "11-29-m4-strings-i18n-editor"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

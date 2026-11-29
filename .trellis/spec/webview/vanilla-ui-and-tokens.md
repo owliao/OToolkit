@@ -65,3 +65,19 @@ OpenIDEA 在沙箱 WebView 根节点自动注入 `data-theme="light|dark"`、`op
 - **日志级别色标（`V` / `D` / `I` / `W` / `E` / `F`）**：基于 `data-theme="light|dark"` 分别为亮/暗及第三方主题提供高对比度语义色。
 
 > **开发调试 Gotcha（M0 实测）**：底部 Tool Window 点 `—` 最小化不会卸载 WebView `<iframe>`，且仅对 linked 插件点 `Reload` 时 WebKit 可能保留旧缓存的 `web/` HTML。修改 `web/` 前端资源后须先 **Disable → Enable** 插件或重启 OpenIDEA 才可确保加载新版页面。
+
+---
+
+## 5. Custom Editors 与 `window.openidea.document` 桥接（M4 Step 5.1 实测确认，API 1.18）
+
+1. **`[[contributes.customEditors]]` 路径规则**（`crates/ide-host/src/plugins/ui_points.rs:841-877`）：
+   - `patterns` **仅支持文件名通配符**（禁止 `/` 或 `\` 目录分隔符，例如 `ic_*.xml`、`*.xml`）。
+   - `priority = "default"` + `layout = "split"` 才自动包裹原生文本编辑器提供三态分屏（Editor / Split / Preview）；`priority = "option"` 仅出现在右键 `Open With` 中并以独立 Tab 打开。
+   - 多个 Custom Editor 可共享同一 `web = "web/vector/index.html"` 入口（区分不同 `id`）。
+2. **原生文档与文件桥接**（`src/features/plugins/views/frame-bridge.js`）：
+   - `window.openidea.document.get()` → `{ version, text, readOnly, name }`
+   - `window.openidea.document.onChange(({ version, text }) => ...)` → 文本编辑器击键实时同步，无需往返 WASM
+   - `window.openidea.document.replace(version, newText)` → 直接写入共享缓冲区并保留原生 Undo/Redo/Save 生命周期（遇 `stale` 错误时重新 `get()` 再试）
+   - `window.openidea.openFile({ filters })` 与 `window.openidea.saveFile({ name, data, filters })` → 沙箱内原生导入/导出对话框
+3. **SVG 安全渲染红线**：
+   - `web/vector/` 解析任意用户 XML 时必须通过 `DOMParser(..., "application/xml")` 解析为结构化 IR，再仅用白名单标签的 `document.createElementNS("http://www.w3.org/2000/svg", ...)` 构造预览 DOM，严禁将外部 XML/SVG 字符串注入 `innerHTML`。
