@@ -1,6 +1,7 @@
 pub mod gradle;
 pub mod manifest;
 pub mod scanner;
+pub mod version_catalog;
 
 pub use gradle::{
     ParsedGradleModule, parse_build_gradle, parse_settings_gradle, resolve_settings_modules,

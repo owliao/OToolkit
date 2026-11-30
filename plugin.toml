@@ -9,7 +9,17 @@ icon = "icon.svg"
 icon-dark = "icon-dark.svg"
 engines.openidea = "^1.4"
 wasm = "dist/plugin.wasm"
-activation = ["on-command:*", "on-view:android.devices", "on-view:android.logcat", "on-event:run-exited"]
+activation = [
+  "on-command:*",
+  "on-view:android.devices",
+  "on-view:android.logcat",
+  "on-event:run-exited",
+  "on-event:file-opened",
+  "on-event:file-saved",
+  "on-language:kotlin",
+  "on-language:groovy",
+  "on-language:toml",
+]
 
 [capabilities]
 required = [
@@ -18,10 +28,16 @@ required = [
   "process:adb",
 ]
 optional = [
+  "events",
   "process:scrcpy",
   "process:gradle",
   "process:emulator",
   "project.write",
+  "editor.read",
+  "editor.write",
+  "net:dl.google.com",
+  "net:repo1.maven.org",
+  "net:plugins.gradle.org",
 ]
 
 [contributes.settings]
@@ -76,6 +92,11 @@ patterns = ["*.xml"]
 priority = "option"
 layout = "tab"
 web = "web/vector/index.html"
+
+# ---------- Editor Providers (M4 Step 5.2: Gradle Version Catalog) ----------
+[[contributes.providers]]
+kinds = ["definition", "hover", "inlay-hints", "completion", "code-actions", "code-lenses"]
+languages = ["kotlin", "groovy", "toml"]
 
 # ---------- Menus ----------
 [[contributes.menus]]
@@ -209,4 +230,14 @@ category = "Android"
 [[contributes.commands]]
 id = "vector.xml-to-svg"
 title = "Android: Convert VectorDrawable XML to SVG"
+category = "Android"
+
+[[contributes.commands]]
+id = "catalog.check-updates"
+title = "Android: Refresh Version Catalog Updates"
+category = "Android"
+
+[[contributes.commands]]
+id = "catalog.apply-update"
+title = "Android: Update Version Catalog Dependency"
 category = "Android"

@@ -12,6 +12,8 @@ pub const KEY_RECENT_WIFI: &str = "android.recent_wifi";
 pub const KEY_RECENT_DEEPLINKS: &str = "android.recent_deeplinks";
 /// Global storage key for persisted [`ScrcpyOptions`].
 pub const KEY_SCRCPY_OPTS: &str = "android.scrcpy_opts";
+/// Project-scoped storage key prefix for cached Version Catalog remote updates.
+pub const KEY_CATALOG_UPDATES: &str = "android.catalog_updates";
 
 /// Maximum number of recent Wi-Fi endpoints retained in LRU order.
 pub const MAX_RECENT_WIFI: usize = 8;
@@ -184,6 +186,29 @@ pub fn record_recent_deep_link(
 pub fn save_scrcpy_options(opts: &ScrcpyOptions) {
     if let Ok(encoded) = serde_json::to_string(opts) {
         let _ = host::storage::set(KEY_SCRCPY_OPTS, &encoded);
+    }
+}
+
+/// Loads cached remote Version Catalog update results for `project_root`.
+pub fn load_catalog_updates(
+    project_root: Option<&str>,
+) -> crate::tools::maven_updates::CatalogUpdateCache {
+    let key = scoped_project_key(KEY_CATALOG_UPDATES, project_root);
+    host::storage::get(&key)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Persists remote Version Catalog update results for `project_root`.
+pub fn save_catalog_updates(
+    project_root: Option<&str>,
+    cache: &crate::tools::maven_updates::CatalogUpdateCache,
+) {
+    if let Ok(encoded) = serde_json::to_string(cache) {
+        let key = scoped_project_key(KEY_CATALOG_UPDATES, project_root);
+        let _ = host::storage::set(&key, &encoded);
     }
 }
 

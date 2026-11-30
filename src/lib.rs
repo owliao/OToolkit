@@ -10,11 +10,17 @@ pub mod views;
 
 use std::collections::{HashMap, HashSet};
 
+use openidea_plugin::hover::{Hover, HoverProvider};
+use openidea_plugin::inlay_hints::{InlayHint, InlayHints, InlayKind};
+use openidea_plugin::language_features::{CodeLens, LanguageFeatures};
+use openidea_plugin::providers::{CodeAction, CompletionItem, CompletionKind, Document, Providers};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
-    ContentTab, Context, Error, Event, FileDialog, FileFilter, Invocation, NotificationLevel,
-    PickItem, Plugin, PluginRunConfiguration, RunConfigurations, host, register_plugin,
+    ContentTab, Context, Error, Event, FileDialog, FileFilter, Invocation, Location,
+    NotificationLevel, PickItem, Plugin, PluginRunConfiguration, Position, Range, RunConfigurations,
+    TextEdit, host, register_plugin,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::adb::actions;
 use crate::adb::devices;
@@ -24,8 +30,12 @@ use crate::models::{
     DeviceTransport, PendingDeployPipeline, PersistedState,
 };
 use crate::project::normalize_activity_name;
+use crate::project::version_catalog::{
+    self, CatalogCompletionContext, CatalogRefSection, GradleBlockKind, ResolvedCatalogEntry,
+    TextSpan, TomlCursorHit, VersionCatalog, VersionSpec,
+};
 use crate::runner::{emulator, gradle_run, scrcpy};
-use crate::tools::vector;
+use crate::tools::{maven_updates, vector};
 use crate::validation::{
     validate_activity_name, validate_apk_path, validate_deep_link, validate_package_name,
     validate_serial,
@@ -67,6 +77,12 @@ impl ResolvedAppTarget {
     }
 }
 
+struct CatalogWorkspaceCache {
+    project_root: String,
+    generation: u64,
+    catalogs: Vec<VersionCatalog>,
+}
+
 /// Main OpenIDEA Android OToolkit plugin state machine.
 pub struct AndroidOToolkit {
     initialized: bool,
@@ -81,6 +97,14 @@ pub struct AndroidOToolkit {
     state: PersistedState,
     // Keyed by module_gradle_path (e.g. ":app") to deduplicate concurrent Gradle builds.
     pending_deploys: HashMap<String, PendingDeployPipeline>,
+    // Cached Version Catalogs invalidated by OpenIDEA `project.generation()` (API 1.18).
+    catalog_cache: Option<CatalogWorkspaceCache>,
+    // Cached remote Maven latest-version results hydrated from `host::storage`.
+    catalog_updates_cache: Option<(String, maven_updates::CatalogUpdateCache)>,
+    // Tracks the last `(project_root, generation)` checked silently on file open/save.
+    auto_checked_catalog_gen: Option<(String, u64)>,
+    // Tracks recently opened Gradle build scripts so diagnostics stay synced after catalog updates.
+    recent_gradle_files: HashSet<String>,
 }
 
 impl Default for AndroidOToolkit {
@@ -102,6 +126,10 @@ impl Default for AndroidOToolkit {
             expanded_nodes,
             state: PersistedState::default(),
             pending_deploys: HashMap::new(),
+            catalog_cache: None,
+            catalog_updates_cache: None,
+            auto_checked_catalog_gen: None,
+            recent_gradle_files: HashSet::new(),
         }
     }
 }
@@ -1521,8 +1549,404 @@ impl AndroidOToolkit {
             "device.screenshot" => self.cmd_take_screenshot(None, Some(ctx)),
             "vector.svg-to-xml" => self.cmd_svg_to_vector_xml(ctx, arg),
             "vector.xml-to-svg" => self.cmd_vector_xml_to_svg(ctx, arg),
+            "catalog.check-updates" => self.cmd_check_catalog_updates(ctx, arg),
+            "catalog.apply-update" => self.cmd_apply_catalog_update(ctx, arg),
             _ => Err(Error::NotFound(format!("Unknown command: {id}"))),
         }
+    }
+
+    fn cmd_check_catalog_updates(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<String, Error> {
+        let project = ctx
+            .project()
+            .or_else(host::invoking_project)
+            .ok_or_else(|| {
+                Error::Invalid("Open an Android project to check Version Catalog updates.".into())
+            })?;
+        let root = project
+            .root()
+            .ok()
+            .map(|r| state::normalize_project_root(&r));
+        let generation = project.generation().unwrap_or(0);
+        let catalogs = version_catalog::discover_catalogs(&project);
+        if catalogs.is_empty() {
+            let msg = "No Gradle Version Catalog (*.versions.toml) found in this project.".to_owned();
+            host::notify(
+                NotificationLevel::Warning,
+                "Android OToolkit: Version Catalog",
+                &msg,
+            );
+            return Ok(msg);
+        }
+
+        let silent = arg.map(str::trim) == Some("silent");
+        let summary = if silent {
+            let sum = maven_updates::check_catalogs_silent(&catalogs, root.as_deref())?;
+            if !sum.denied_hosts.is_empty() && sum.outdated_count == 0 {
+                host::notify(
+                    NotificationLevel::Warning,
+                    "Android OToolkit: Version Catalog",
+                    &format!(
+                        "Network permission denied for {}. Grant optional net:* permissions in Settings → Plugins to check latest versions.",
+                        sum.denied_hosts.join(", ")
+                    ),
+                );
+            } else {
+                let info = if sum.outdated_count == 0 {
+                    format!("Checked {} dependencies — all up to date.", sum.checked_count)
+                } else {
+                    format!(
+                        "Found {} update(s) across {} dependencies — click any ↑ Update hint to upgrade.",
+                        sum.outdated_count, sum.checked_count
+                    )
+                };
+                host::notify(NotificationLevel::Info, "Android OToolkit: Version Catalog", &info);
+            }
+            sum
+        } else {
+            maven_updates::check_catalogs_online(&catalogs, root.as_deref())?
+        };
+
+        if let Some(root_str) = root {
+            self.catalog_updates_cache = Some((root_str.clone(), summary.cache.clone()));
+            self.auto_checked_catalog_gen = Some((root_str, generation));
+        }
+        self.refresh_recent_gradle_diagnostics(&project, &catalogs, &summary.cache);
+        let status = format!(
+            "Checked {} catalog entries ({} update(s))",
+            summary.checked_count, summary.outdated_count
+        );
+        self.last_status = status.clone();
+        Ok(status)
+    }
+
+    fn cmd_apply_catalog_update(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<String, Error> {
+        let raw = arg
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::Invalid("Missing update payload for catalog.apply-update.".into()))?;
+        let payload: CatalogApplyUpdateArg = serde_json::from_str(raw)
+            .map_err(|e| Error::Invalid(format!("Invalid catalog update payload: {e}")))?;
+
+        let project = ctx
+            .project()
+            .or_else(|| host::project_of(&payload.catalog_path))
+            .or_else(host::invoking_project)
+            .ok_or_else(|| {
+                Error::Invalid("Open an Android project to update Version Catalog entries.".into())
+            })?;
+        let root = project
+            .root()
+            .ok()
+            .map(|r| state::normalize_project_root(&r));
+
+        let target_norm = payload.catalog_path.replace('\\', "/");
+        let focused_editor = ctx.editor().filter(|ed| ed.path().replace('\\', "/") == target_norm);
+        let editor_doc = focused_editor
+            .as_ref()
+            .and_then(|ed| ed.document().ok());
+
+        let original_text = if let Some(ref doc) = editor_doc {
+            doc.text.clone()
+        } else {
+            project.read_file(&payload.catalog_path).map_err(|err| {
+                Error::Failed(format!(
+                    "Cannot read Version Catalog '{}': {err}",
+                    payload.catalog_path
+                ))
+            })?
+        };
+
+        let rel_path = root
+            .as_deref()
+            .and_then(|r| target_norm.strip_prefix(r))
+            .map(|s| s.trim_start_matches('/').to_owned())
+            .unwrap_or_else(|| target_norm.clone());
+        let alias = version_catalog::catalog_alias_from_path(&payload.catalog_path);
+        let parsed = version_catalog::parse_version_catalog(
+            &alias,
+            &payload.catalog_path,
+            &rel_path,
+            &original_text,
+        );
+
+        let Some((display_key, target_span)) =
+            resolve_update_target(&parsed, &payload.kind, &payload.key)
+        else {
+            return Err(Error::NotFound(format!(
+                "Could not locate version declaration for '{}' in '{}'.",
+                payload.key, rel_path
+            )));
+        };
+
+        let updated_text = maven_updates::apply_text_span_replace(
+            &original_text,
+            target_span,
+            &payload.latest,
+        )
+        .ok_or_else(|| {
+            Error::Failed(format!(
+                "Failed to compute in-place edit for '{}' in '{}'.",
+                display_key, rel_path
+            ))
+        })?;
+
+        let mut applied_via_editor = false;
+        if let (Some(ed), Some(doc)) = (&focused_editor, &editor_doc) {
+            let edit = TextEdit {
+                range: target_span.to_range(),
+                text: payload.latest.clone(),
+            };
+            if ed.apply_edits(doc.version, &[edit]).is_ok() {
+                applied_via_editor = true;
+            }
+        }
+
+        if !applied_via_editor {
+            match project.write_file(&payload.catalog_path, &updated_text) {
+                Ok(()) => {}
+                Err(Error::Denied(cap)) => {
+                    let msg = format!(
+                        "Permission denied ({cap}). Grant optional project.write or editor.write in Settings → Plugins to update versions in one click."
+                    );
+                    host::notify(
+                        NotificationLevel::Warning,
+                        "Android OToolkit: Version Catalog",
+                        &msg,
+                    );
+                    return Err(Error::Denied(cap));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        // Update cached updates immediately so stale lenses/diagnostics vanish right away.
+        let mut cache = if let Some(ref root_str) = root {
+            if let Some((cached_root, existing)) = &self.catalog_updates_cache
+                && cached_root == root_str
+            {
+                existing.clone()
+            } else {
+                state::load_catalog_updates(Some(root_str))
+            }
+        } else {
+            maven_updates::CatalogUpdateCache::default()
+        };
+        cache.updates.remove(&payload.coordinate);
+        cache.version_key_updates.remove(&display_key);
+        cache
+            .version_key_updates
+            .retain(|_, v| v.coordinate != payload.coordinate);
+        state::save_catalog_updates(root.as_deref(), &cache);
+        if let Some(ref root_str) = root {
+            self.catalog_updates_cache = Some((root_str.clone(), cache.clone()));
+        }
+
+        // Invalidate catalog AST cache and refresh diagnostics across TOML & Gradle files.
+        self.catalog_cache = None;
+        let mut catalogs = version_catalog::discover_catalogs(&project);
+        let live_cat = version_catalog::parse_version_catalog(
+            &alias,
+            &payload.catalog_path,
+            &rel_path,
+            &updated_text,
+        );
+        if let Some(slot) = catalogs
+            .iter_mut()
+            .find(|c| c.abs_path.replace('\\', "/") == target_norm)
+        {
+            *slot = live_cat;
+        } else {
+            catalogs.push(live_cat);
+        }
+        maven_updates::publish_catalog_diagnostics(&catalogs, &cache);
+        self.refresh_recent_gradle_diagnostics(&project, &catalogs, &cache);
+
+        let status = format!("Updated {display_key} -> {}", payload.latest);
+        self.last_status = status.clone();
+        host::notify(
+            NotificationLevel::Info,
+            "Android OToolkit: Version Catalog",
+            &status,
+        );
+        Ok(status)
+    }
+
+    fn auto_check_catalogs_for_path(
+        &mut self,
+        path: &str,
+        force_refresh: bool,
+        ctx: &Invocation,
+    ) {
+        let is_toml = version_catalog::is_version_catalog_file(path);
+        let is_gradle = version_catalog::is_gradle_build_file(path);
+        if !is_toml && !is_gradle {
+            return;
+        }
+        if is_gradle {
+            self.recent_gradle_files.insert(path.to_owned());
+        }
+
+        let Some(project) = ctx
+            .project()
+            .or_else(|| host::project_of(path))
+            .or_else(host::invoking_project)
+        else {
+            return;
+        };
+        let Ok(raw_root) = project.root() else {
+            return;
+        };
+        let root_norm = state::normalize_project_root(&raw_root);
+        let generation = project.generation().unwrap_or(0);
+
+        let already_checked = !force_refresh
+            && self
+                .auto_checked_catalog_gen
+                .as_ref()
+                .is_some_and(|(r, g)| r == &root_norm && *g == generation);
+
+        if already_checked {
+            if is_gradle {
+                let catalogs = self
+                    .catalog_cache
+                    .as_ref()
+                    .filter(|c| c.project_root == root_norm && c.generation == generation)
+                    .map(|c| c.catalogs.clone())
+                    .unwrap_or_else(|| version_catalog::discover_catalogs(&project));
+                let cache = self
+                    .catalog_updates_cache
+                    .as_ref()
+                    .filter(|(r, _)| r == &root_norm)
+                    .map(|(_, c)| c.clone())
+                    .unwrap_or_else(|| state::load_catalog_updates(Some(&root_norm)));
+                if let Ok(text) = project.read_file(path) {
+                    maven_updates::publish_gradle_diagnostics(path, &text, &catalogs, &cache);
+                }
+            }
+            return;
+        }
+
+        let catalogs = version_catalog::discover_catalogs(&project);
+        if catalogs.is_empty() {
+            return;
+        }
+        self.catalog_cache = Some(CatalogWorkspaceCache {
+            project_root: root_norm.clone(),
+            generation,
+            catalogs: catalogs.clone(),
+        });
+
+        if let Ok(summary) = maven_updates::check_catalogs_silent(&catalogs, Some(&root_norm)) {
+            self.catalog_updates_cache = Some((root_norm.clone(), summary.cache.clone()));
+            self.auto_checked_catalog_gen = Some((root_norm, generation));
+            self.refresh_recent_gradle_diagnostics(&project, &catalogs, &summary.cache);
+        }
+    }
+
+    fn refresh_recent_gradle_diagnostics(
+        &self,
+        project: &openidea_plugin::Project,
+        catalogs: &[VersionCatalog],
+        cache: &maven_updates::CatalogUpdateCache,
+    ) {
+        for gradle_path in &self.recent_gradle_files {
+            if let Ok(text) = project.read_file(gradle_path) {
+                maven_updates::publish_gradle_diagnostics(gradle_path, &text, catalogs, cache);
+            }
+        }
+    }
+
+    fn catalogs_for_document(&mut self, doc: &Document) -> Vec<VersionCatalog> {
+        let Some(project) = host::project_of(&doc.path) else {
+            if version_catalog::is_version_catalog_file(&doc.path) {
+                let alias = version_catalog::catalog_alias_from_path(&doc.path);
+                return vec![version_catalog::parse_version_catalog(
+                    &alias,
+                    &doc.path,
+                    &doc.path,
+                    &doc.text,
+                )];
+            }
+            return Vec::new();
+        };
+        let Ok(raw_root) = project.root() else {
+            return Vec::new();
+        };
+        let root_norm = state::normalize_project_root(&raw_root);
+        let generation = project.generation().unwrap_or(0);
+
+        let needs_refresh = match &self.catalog_cache {
+            Some(c) => c.project_root != root_norm || c.generation != generation,
+            None => true,
+        };
+        if needs_refresh {
+            let catalogs = version_catalog::discover_catalogs(&project);
+            self.catalog_cache = Some(CatalogWorkspaceCache {
+                project_root: root_norm.clone(),
+                generation,
+                catalogs,
+            });
+        }
+
+        let mut catalogs = self
+            .catalog_cache
+            .as_ref()
+            .map(|c| c.catalogs.clone())
+            .unwrap_or_default();
+
+        // If the open document itself is a *.versions.toml, override its entry with live unsaved text.
+        if version_catalog::is_version_catalog_file(&doc.path) {
+            let doc_norm = doc.path.replace('\\', "/");
+            let rel = doc_norm
+                .strip_prefix(&root_norm)
+                .map(|r| r.trim_start_matches('/').to_owned())
+                .unwrap_or_else(|| doc_norm.clone());
+            let existing_alias = catalogs
+                .iter()
+                .find(|c| c.abs_path.replace('\\', "/") == doc_norm || c.rel_path == rel)
+                .map(|c| c.alias.clone())
+                .unwrap_or_else(|| version_catalog::catalog_alias_from_path(&doc.path));
+            let live = version_catalog::parse_version_catalog(
+                &existing_alias,
+                &doc.path,
+                &rel,
+                &doc.text,
+            );
+            if let Some(slot) = catalogs
+                .iter_mut()
+                .find(|c| c.abs_path.replace('\\', "/") == doc_norm || c.rel_path == rel)
+            {
+                *slot = live;
+            } else {
+                catalogs.push(live);
+            }
+        }
+        catalogs
+    }
+
+    fn cached_updates_for_document(&mut self, doc: &Document) -> maven_updates::CatalogUpdateCache {
+        let root_norm = host::project_of(&doc.path)
+            .and_then(|p| p.root().ok())
+            .map(|r| state::normalize_project_root(&r));
+        let Some(root_str) = root_norm else {
+            return maven_updates::CatalogUpdateCache::default();
+        };
+        if let Some((cached_root, cache)) = &self.catalog_updates_cache
+            && cached_root == &root_str
+        {
+            return cache.clone();
+        }
+        let loaded = state::load_catalog_updates(Some(&root_str));
+        self.catalog_updates_cache = Some((root_str, loaded.clone()));
+        loaded
     }
 
     fn cmd_svg_to_vector_xml(
@@ -1684,6 +2108,60 @@ impl AndroidOToolkit {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogApplyUpdateArg {
+    catalog_path: String,
+    kind: String,
+    key: String,
+    latest: String,
+    coordinate: String,
+}
+
+fn resolve_update_target(cat: &VersionCatalog, kind: &str, key: &str) -> Option<(String, TextSpan)> {
+    match kind {
+        "version" => cat
+            .find_version_by_key(key)
+            .map(|v| (v.key.clone(), v.value_span)),
+        "library" => {
+            let lib = cat.find_library_by_key(key)?;
+            match &lib.version {
+                VersionSpec::Ref(rk) => cat
+                    .find_version_by_key(rk)
+                    .map(|v| (v.key.clone(), v.value_span)),
+                _ => lib.inline_version_span.map(|span| (lib.key.clone(), span)),
+            }
+        }
+        "plugin" => {
+            let p = cat.find_plugin_by_key(key)?;
+            match &p.version {
+                VersionSpec::Ref(rk) => cat
+                    .find_version_by_key(rk)
+                    .map(|v| (v.key.clone(), v.value_span)),
+                _ => p.inline_version_span.map(|span| (p.key.clone(), span)),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn make_apply_update_arg(
+    catalog_path: &str,
+    kind: &str,
+    key: &str,
+    latest: &str,
+    coordinate: &str,
+) -> Option<String> {
+    serde_json::to_string(&CatalogApplyUpdateArg {
+        catalog_path: catalog_path.to_owned(),
+        kind: kind.to_owned(),
+        key: key.to_owned(),
+        latest: latest.to_owned(),
+        coordinate: coordinate.to_owned(),
+    })
+    .ok()
+}
+
 /// Formats an [`OToolkitError`] with executable setup guidance without repeating the hint
 /// when [`OToolkitError::BinaryNotFound`] already embeds it.
 pub fn format_error_with_hint(err: &OToolkitError, program: &str) -> String {
@@ -1838,6 +2316,18 @@ impl Plugin for AndroidOToolkit {
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
         self.ensure_loaded(Some(ctx));
         for event in events {
+            match event {
+                Event::FileOpened(path) => {
+                    self.auto_check_catalogs_for_path(path, false, ctx);
+                    continue;
+                }
+                Event::FileSaved(path) => {
+                    let force = version_catalog::is_version_catalog_file(path);
+                    self.auto_check_catalogs_for_path(path, force, ctx);
+                    continue;
+                }
+                _ => {}
+            }
             let completion = if let Some(exited) = event.run_exited() {
                 Some((exited.id, Some(exited.config), exited.status, exited.killed))
             } else if let Some(term) = event.terminal_exited() {
@@ -2134,7 +2624,1022 @@ impl Views for AndroidOToolkit {
     }
 }
 
-register_plugin!(AndroidOToolkit, views, run_configurations);
+impl Providers for AndroidOToolkit {
+    fn definition(&mut self, doc: &Document, at: Position) -> Vec<Location> {
+        let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
+        let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
+        if !is_gradle && !is_catalog {
+            return Vec::new();
+        }
+
+        let catalogs = self.catalogs_for_document(doc);
+        if catalogs.is_empty() {
+            return Vec::new();
+        }
+
+        if is_gradle {
+            let aliases: Vec<&str> = catalogs.iter().map(|c| c.alias.as_str()).collect();
+            let refs = version_catalog::extract_gradle_catalog_refs(&doc.text, &aliases, at.line, at.line);
+            for r in refs {
+                if !r.span.contains(at) {
+                    continue;
+                }
+                if let Some(resolved) = version_catalog::resolve_gradle_ref(&catalogs, &r) {
+                    let (abs_path, range) = match resolved {
+                        ResolvedCatalogEntry::Library(cat, lib) => (&cat.abs_path, lib.key_span.to_range()),
+                        ResolvedCatalogEntry::Plugin(cat, p) => (&cat.abs_path, p.key_span.to_range()),
+                        ResolvedCatalogEntry::Bundle(cat, b) => (&cat.abs_path, b.key_span.to_range()),
+                        ResolvedCatalogEntry::Version(cat, v) => (&cat.abs_path, v.key_span.to_range()),
+                    };
+                    return vec![Location {
+                        path: abs_path.clone(),
+                        range,
+                    }];
+                }
+            }
+            return Vec::new();
+        }
+
+        let doc_norm = doc.path.replace('\\', "/");
+        let Some(cat) = catalogs
+            .iter()
+            .find(|c| c.abs_path.replace('\\', "/") == doc_norm)
+            .or_else(|| catalogs.first())
+        else {
+            return Vec::new();
+        };
+        match version_catalog::find_toml_cursor_hit(cat, at) {
+            Some(TomlCursorHit::VersionRef {
+                target: Some(ver), ..
+            }) => vec![Location {
+                path: cat.abs_path.clone(),
+                range: ver.key_span.to_range(),
+            }],
+            Some(TomlCursorHit::BundleMember {
+                target: Some(lib), ..
+            }) => vec![Location {
+                path: cat.abs_path.clone(),
+                range: lib.key_span.to_range(),
+            }],
+            _ => Vec::new(),
+        }
+    }
+
+    fn completion(
+        &mut self,
+        doc: &Document,
+        at: Position,
+        _trigger: Option<&str>,
+    ) -> Vec<CompletionItem> {
+        let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
+        let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
+        if !is_gradle && !is_catalog {
+            return Vec::new();
+        }
+
+        let catalogs = self.catalogs_for_document(doc);
+
+        if is_gradle {
+            let aliases: Vec<&str> = catalogs.iter().map(|c| c.alias.as_str()).collect();
+            let Some(ctx_kind) =
+                version_catalog::find_gradle_completion_context(&doc.text, at, &aliases)
+            else {
+                return Vec::new();
+            };
+            if let CatalogCompletionContext::GradleDslKeyword {
+                block,
+                typed_prefix,
+                replace_range,
+            } = ctx_kind
+            {
+                let pl = typed_prefix.to_ascii_lowercase();
+                let mut items = Vec::new();
+                let entries: &[(&str, &str, &str)] = match block {
+                    GradleBlockKind::Dependencies => &[
+                        ("implementation", "implementation($1)$0", "Add implementation dependency"),
+                        ("testImplementation", "testImplementation($1)$0", "Add unit test dependency"),
+                        ("androidTestImplementation", "androidTestImplementation($1)$0", "Add instrumented test dependency"),
+                        ("api", "api($1)$0", "Add exported API dependency"),
+                        ("compileOnly", "compileOnly($1)$0", "Add compile-only dependency"),
+                        ("runtimeOnly", "runtimeOnly($1)$0", "Add runtime-only dependency"),
+                        ("debugImplementation", "debugImplementation($1)$0", "Add debug-only dependency"),
+                        ("releaseImplementation", "releaseImplementation($1)$0", "Add release-only dependency"),
+                        ("ksp", "ksp($1)$0", "Add Kotlin Symbol Processing processor"),
+                        ("kapt", "kapt($1)$0", "Add Kotlin Annotation Processor"),
+                        ("annotationProcessor", "annotationProcessor($1)$0", "Add Java Annotation Processor"),
+                        ("platform", "platform($1)$0", "Import BOM platform"),
+                    ],
+                    GradleBlockKind::Plugins => &[
+                        ("alias", "alias($1)$0", "Apply Version Catalog plugin alias"),
+                        ("id", "id(\"$1\")$0", "Apply Gradle plugin by ID"),
+                    ],
+                    GradleBlockKind::Other => &[],
+                };
+                for (idx, (label, snippet, desc)) in entries.iter().enumerate() {
+                    if !pl.is_empty() && !label.to_ascii_lowercase().starts_with(&pl) {
+                        continue;
+                    }
+                    let mut ci = CompletionItem::new(label, CompletionKind::Function);
+                    ci.detail = Some((*desc).into());
+                    ci.insert_text = (*snippet).into();
+                    ci.snippet = true;
+                    ci.sort_text = Some(format!("0_{idx:02}_{label}"));
+                    ci.replace = Some(replace_range);
+                    items.push(ci);
+                }
+                return items;
+            }
+            if catalogs.is_empty() {
+                return Vec::new();
+            }
+            if let CatalogCompletionContext::GradleAlias {
+                typed_prefix,
+                replace_range,
+                inside_plugins_call,
+                needs_closing_paren,
+            } = ctx_kind
+            {
+                let pl = typed_prefix.to_ascii_lowercase();
+                let close = if needs_closing_paren { ")" } else { "" };
+                let mut items = Vec::new();
+                for cat in &catalogs {
+                    if pl.is_empty() || cat.alias.to_ascii_lowercase().starts_with(&pl) {
+                        let mut root_ci = CompletionItem::new(&cat.alias, CompletionKind::Module);
+                        root_ci.detail = Some(format!("Version Catalog ({})", cat.rel_path));
+                        root_ci.insert_text = format!("{}.", cat.alias);
+                        root_ci.sort_text = Some(format!("2_{}", cat.alias));
+                        root_ci.replace = Some(replace_range);
+                        items.push(root_ci);
+                    }
+                    if inside_plugins_call {
+                        for p in &cat.plugins {
+                            let full = format!("{}.plugins.{}", cat.alias, p.accessor);
+                            if !pl.is_empty() && !full.to_ascii_lowercase().starts_with(&pl) {
+                                continue;
+                            }
+                            let ver = cat.resolve_version(&p.version).unwrap_or("unversioned");
+                            let mut ci = CompletionItem::new(&full, CompletionKind::Interface);
+                            ci.detail = Some(format!("{}:{ver}", p.id));
+                            ci.insert_text = format!("{full}{close}");
+                            ci.sort_text = Some(format!("0_{full}"));
+                            ci.replace = Some(replace_range);
+                            items.push(ci);
+                        }
+                    } else {
+                        for lib in &cat.libraries {
+                            let full = format!("{}.{}", cat.alias, lib.accessor);
+                            if !pl.is_empty() && !full.to_ascii_lowercase().starts_with(&pl) {
+                                continue;
+                            }
+                            let ver = cat.resolve_version(&lib.version).unwrap_or("unversioned");
+                            let mut ci = CompletionItem::new(&full, CompletionKind::Constant);
+                            ci.detail = Some(format!("{}:{}:{ver}", lib.group, lib.artifact));
+                            ci.insert_text = format!("{full}{close}");
+                            ci.sort_text = Some(format!("0_{full}"));
+                            ci.replace = Some(replace_range);
+                            items.push(ci);
+                        }
+                        for b in &cat.bundles {
+                            let full = format!("{}.bundles.{}", cat.alias, b.accessor);
+                            if !pl.is_empty() && !full.to_ascii_lowercase().starts_with(&pl) {
+                                continue;
+                            }
+                            let mut ci = CompletionItem::new(&full, CompletionKind::Folder);
+                            ci.detail = Some(format!("{} library(ies)", b.members.len()));
+                            ci.insert_text = format!("{full}{close}");
+                            ci.sort_text = Some(format!("1_{full}"));
+                            ci.replace = Some(replace_range);
+                            items.push(ci);
+                        }
+                    }
+                }
+                return items;
+            }
+            let CatalogCompletionContext::Gradle {
+                catalog_alias,
+                section,
+                typed_prefix,
+                dotted_prefix,
+                segment_prefix,
+                replace_range,
+                block,
+                needs_closing_paren,
+            } = ctx_kind
+            else {
+                return Vec::new();
+            };
+            let Some(cat) = catalogs.iter().find(|c| c.alias == catalog_alias) else {
+                return Vec::new();
+            };
+            let prefix_lower = typed_prefix.to_ascii_lowercase();
+            let dotted_lower = dotted_prefix.to_ascii_lowercase();
+            let seg_lower = segment_prefix.to_ascii_lowercase();
+            let close = if needs_closing_paren { ")" } else { "" };
+            let mut items = Vec::new();
+
+            if section.is_none() && dotted_prefix.is_empty() {
+                let ns_order: &[(&str, &str, &str)] = if block == GradleBlockKind::Plugins {
+                    &[
+                        ("plugins", "Version Catalog [plugins]", "0_plugins"),
+                        ("bundles", "Version Catalog [bundles]", "2_bundles"),
+                        ("versions", "Version Catalog [versions]", "2_versions"),
+                    ]
+                } else {
+                    &[
+                        ("bundles", "Version Catalog [bundles]", "1_bundles"),
+                        ("plugins", "Version Catalog [plugins]", "2_plugins"),
+                        ("versions", "Version Catalog [versions]", "2_versions"),
+                    ]
+                };
+                for (ns, desc, sort) in ns_order {
+                    if ns.starts_with(&seg_lower) {
+                        let mut ci = CompletionItem::new(ns, CompletionKind::Module);
+                        ci.detail = Some((*desc).into());
+                        ci.insert_text = format!("{ns}.");
+                        ci.sort_text = Some((*sort).into());
+                        ci.replace = Some(replace_range);
+                        items.push(ci);
+                    }
+                }
+            }
+
+            let suffix_for = |accessor: &str| -> Option<String> {
+                let acc_lower = accessor.to_ascii_lowercase();
+                if !acc_lower.starts_with(&prefix_lower) {
+                    return None;
+                }
+                if dotted_lower.is_empty() {
+                    Some(accessor.to_owned())
+                } else if acc_lower.starts_with(&dotted_lower) {
+                    Some(accessor[dotted_prefix.len()..].to_owned())
+                } else {
+                    None
+                }
+            };
+
+            if section.is_none() || section == Some(CatalogRefSection::Library) {
+                for lib in &cat.libraries {
+                    let Some(rem) = suffix_for(&lib.accessor) else {
+                        continue;
+                    };
+                    let ver = cat.resolve_version(&lib.version).unwrap_or("unversioned");
+                    let mut ci = CompletionItem::new(&rem, CompletionKind::Constant);
+                    ci.detail = Some(format!("{}:{}:{}", lib.group, lib.artifact, ver));
+                    ci.insert_text = format!("{rem}{close}");
+                    ci.sort_text = Some(format!("0_{rem}"));
+                    ci.replace = Some(replace_range);
+                    items.push(ci);
+                }
+            }
+            if section == Some(CatalogRefSection::Plugin) {
+                for p in &cat.plugins {
+                    let Some(rem) = suffix_for(&p.accessor) else {
+                        continue;
+                    };
+                    let ver = cat.resolve_version(&p.version).unwrap_or("unversioned");
+                    let mut ci = CompletionItem::new(&rem, CompletionKind::Interface);
+                    ci.detail = Some(format!("{}:{}", p.id, ver));
+                    ci.insert_text = format!("{rem}{close}");
+                    ci.sort_text = Some(format!("0_{rem}"));
+                    ci.replace = Some(replace_range);
+                    items.push(ci);
+                }
+            }
+            if section == Some(CatalogRefSection::Bundle) {
+                for b in &cat.bundles {
+                    let Some(rem) = suffix_for(&b.accessor) else {
+                        continue;
+                    };
+                    let mut ci = CompletionItem::new(&rem, CompletionKind::Folder);
+                    ci.detail = Some(format!("{} library(ies)", b.members.len()));
+                    ci.insert_text = format!("{rem}{close}");
+                    ci.sort_text = Some(format!("0_{rem}"));
+                    ci.replace = Some(replace_range);
+                    items.push(ci);
+                }
+            }
+            if section == Some(CatalogRefSection::Version) {
+                for v in &cat.versions {
+                    let Some(rem) = suffix_for(&v.accessor) else {
+                        continue;
+                    };
+                    let mut ci = CompletionItem::new(&rem, CompletionKind::Value);
+                    ci.detail = Some(v.value.clone());
+                    ci.insert_text = format!("{rem}{close}");
+                    ci.sort_text = Some(format!("0_{rem}"));
+                    ci.replace = Some(replace_range);
+                    items.push(ci);
+                }
+            }
+            return items;
+        }
+
+        if catalogs.is_empty() {
+            return Vec::new();
+        }
+
+        let doc_norm = doc.path.replace('\\', "/");
+        let Some(cat) = catalogs
+            .iter()
+            .find(|c| c.abs_path.replace('\\', "/") == doc_norm)
+            .or_else(|| catalogs.first())
+        else {
+            return Vec::new();
+        };
+        match version_catalog::find_toml_completion_context(&doc.text, at) {
+            Some(CatalogCompletionContext::TomlVersionRef {
+                typed_prefix,
+                replace_range,
+            }) => {
+                let pl = typed_prefix.to_ascii_lowercase();
+                cat.versions
+                    .iter()
+                    .filter(|v| v.key.to_ascii_lowercase().starts_with(&pl))
+                    .map(|v| {
+                        let mut ci = CompletionItem::new(&v.key, CompletionKind::Value);
+                        ci.detail = Some(v.value.clone());
+                        ci.replace = Some(replace_range);
+                        ci
+                    })
+                    .collect()
+            }
+            Some(CatalogCompletionContext::TomlBundleMember {
+                typed_prefix,
+                replace_range,
+            }) => {
+                let pl = typed_prefix.to_ascii_lowercase();
+                cat.libraries
+                    .iter()
+                    .filter(|l| l.key.to_ascii_lowercase().starts_with(&pl))
+                    .map(|l| {
+                        let ver = cat.resolve_version(&l.version).unwrap_or("");
+                        let mut ci = CompletionItem::new(&l.key, CompletionKind::Constant);
+                        ci.detail = Some(if ver.is_empty() {
+                            format!("{}:{}", l.group, l.artifact)
+                        } else {
+                            format!("{}:{}:{}", l.group, l.artifact, ver)
+                        });
+                        ci.replace = Some(replace_range);
+                        ci
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn code_actions(&mut self, doc: &Document, selection: Range) -> Vec<CodeAction> {
+        let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
+        let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
+        if !is_gradle && !is_catalog {
+            return Vec::new();
+        }
+
+        let catalogs = self.catalogs_for_document(doc);
+        if catalogs.is_empty() {
+            return Vec::new();
+        }
+        let updates = self.cached_updates_for_document(doc);
+        if updates.updates.is_empty() && updates.version_key_updates.is_empty() {
+            return Vec::new();
+        }
+
+        let mut actions = Vec::new();
+        let mut seen_targets: HashSet<(String, u32, u32, u32)> = HashSet::new();
+        let mut push_fix = |abs_path: &str, display_key: &str, target_span: TextSpan, latest: &str| {
+            let dedup = (
+                abs_path.to_owned(),
+                target_span.line,
+                target_span.start_col,
+                target_span.end_col,
+            );
+            if !seen_targets.insert(dedup) {
+                return;
+            }
+            actions.push(CodeAction {
+                title: format!("Update '{display_key}' to {latest}"),
+                kind: Some("quickfix".into()),
+                preferred: true,
+                edits: vec![(
+                    abs_path.to_owned(),
+                    vec![TextEdit {
+                        range: target_span.to_range(),
+                        text: latest.to_owned(),
+                    }],
+                )],
+                data: None,
+            });
+        };
+
+        let sel_start = selection.start.line;
+        let sel_end = selection.end.line;
+
+        if is_gradle {
+            let aliases: Vec<&str> = catalogs.iter().map(|c| c.alias.as_str()).collect();
+            let refs =
+                version_catalog::extract_gradle_catalog_refs(&doc.text, &aliases, sel_start, sel_end);
+            for r in refs {
+                let Some(resolved) = version_catalog::resolve_gradle_ref(&catalogs, &r) else {
+                    continue;
+                };
+                match resolved {
+                    ResolvedCatalogEntry::Library(cat, lib) => {
+                        let coord = format!("{}:{}", lib.group, lib.artifact);
+                        if let Some(upd) = updates.updates.get(&coord)
+                            && let Some((display_key, span)) =
+                                resolve_update_target(cat, "library", &lib.key)
+                        {
+                            push_fix(&cat.abs_path, &display_key, span, &upd.latest);
+                        }
+                    }
+                    ResolvedCatalogEntry::Plugin(cat, p) => {
+                        let coord = format!("plugin:{}", p.id);
+                        if let Some(upd) = updates.updates.get(&coord)
+                            && let Some((display_key, span)) =
+                                resolve_update_target(cat, "plugin", &p.key)
+                        {
+                            push_fix(&cat.abs_path, &display_key, span, &upd.latest);
+                        }
+                    }
+                    ResolvedCatalogEntry::Version(cat, v) => {
+                        if let Some(upd) = updates.version_key_updates.get(&v.key) {
+                            push_fix(&cat.abs_path, &v.key, v.value_span, &upd.latest);
+                        }
+                    }
+                    ResolvedCatalogEntry::Bundle(_, _) => {}
+                }
+            }
+            return actions;
+        }
+
+        let doc_norm = doc.path.replace('\\', "/");
+        let Some(cat) = catalogs
+            .iter()
+            .find(|c| c.abs_path.replace('\\', "/") == doc_norm)
+            .or_else(|| catalogs.first())
+        else {
+            return Vec::new();
+        };
+
+        for ver in &cat.versions {
+            if ver.value_span.line < sel_start || ver.value_span.line > sel_end {
+                continue;
+            }
+            if let Some(upd) = updates.version_key_updates.get(&ver.key) {
+                push_fix(&cat.abs_path, &ver.key, ver.value_span, &upd.latest);
+            }
+        }
+        for lib in &cat.libraries {
+            if lib.value_span.line < sel_start || lib.value_span.line > sel_end {
+                continue;
+            }
+            let coord = format!("{}:{}", lib.group, lib.artifact);
+            if let Some(upd) = updates.updates.get(&coord)
+                && let Some((display_key, span)) = resolve_update_target(cat, "library", &lib.key)
+            {
+                push_fix(&cat.abs_path, &display_key, span, &upd.latest);
+            }
+        }
+        for p in &cat.plugins {
+            if p.value_span.line < sel_start || p.value_span.line > sel_end {
+                continue;
+            }
+            let coord = format!("plugin:{}", p.id);
+            if let Some(upd) = updates.updates.get(&coord)
+                && let Some((display_key, span)) = resolve_update_target(cat, "plugin", &p.key)
+            {
+                push_fix(&cat.abs_path, &display_key, span, &upd.latest);
+            }
+        }
+        actions
+    }
+}
+
+impl HoverProvider for AndroidOToolkit {
+    fn hover(&mut self, doc: &Document, at: Position) -> Option<Hover> {
+        let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
+        let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
+        if !is_gradle && !is_catalog {
+            return None;
+        }
+
+        let catalogs = self.catalogs_for_document(doc);
+        if catalogs.is_empty() {
+            return None;
+        }
+        let updates = self.cached_updates_for_document(doc);
+
+        if is_gradle {
+            let aliases: Vec<&str> = catalogs.iter().map(|c| c.alias.as_str()).collect();
+            let refs =
+                version_catalog::extract_gradle_catalog_refs(&doc.text, &aliases, at.line, at.line);
+            for r in refs {
+                if !r.span.contains(at) {
+                    continue;
+                }
+                let resolved = version_catalog::resolve_gradle_ref(&catalogs, &r)?;
+                let md = match resolved {
+                    ResolvedCatalogEntry::Library(cat, lib) => {
+                        let coord = format!("{}:{}", lib.group, lib.artifact);
+                        let ver = cat.resolve_version(&lib.version);
+                        let mut text = match ver {
+                            Some(v) => format!("**Version Catalog Library** (`{}`)\n\n`{coord}:{v}`", cat.rel_path),
+                            None => format!("**Version Catalog Library** (`{}`)\n\n`{coord}`", cat.rel_path),
+                        };
+                        if let VersionSpec::Ref(ref_key) = &lib.version {
+                            text.push_str(&format!("\n\nVersion ref: `[versions] {ref_key}`"));
+                        }
+                        if let Some(upd) = updates.updates.get(&coord) {
+                            text.push_str(&format!(
+                                "\n\nUpdate available: `{}` -> **`{}`** ({})",
+                                upd.current, upd.latest, upd.repository
+                            ));
+                        }
+                        text
+                    }
+                    ResolvedCatalogEntry::Plugin(cat, p) => {
+                        let coord = format!("plugin:{}", p.id);
+                        let ver = cat.resolve_version(&p.version);
+                        let mut text = match ver {
+                            Some(v) => format!("**Version Catalog Plugin** (`{}`)\n\n`{}:{v}`", cat.rel_path, p.id),
+                            None => format!("**Version Catalog Plugin** (`{}`)\n\n`{}`", cat.rel_path, p.id),
+                        };
+                        if let VersionSpec::Ref(ref_key) = &p.version {
+                            text.push_str(&format!("\n\nVersion ref: `[versions] {ref_key}`"));
+                        }
+                        if let Some(upd) = updates.updates.get(&coord) {
+                            text.push_str(&format!(
+                                "\n\nUpdate available: `{}` -> **`{}`** ({})",
+                                upd.current, upd.latest, upd.repository
+                            ));
+                        }
+                        text
+                    }
+                    ResolvedCatalogEntry::Bundle(cat, b) => {
+                        let mut text = format!(
+                            "**Version Catalog Bundle** (`{}` · {} libraries)\n",
+                            cat.rel_path,
+                            b.members.len()
+                        );
+                        for (member_key, _) in &b.members {
+                            if let Some(lib) = cat.find_library_by_key(member_key) {
+                                let v = cat.resolve_version(&lib.version).unwrap_or("");
+                                if v.is_empty() {
+                                    text.push_str(&format!("\n- `{}:{}`", lib.group, lib.artifact));
+                                } else {
+                                    text.push_str(&format!(
+                                        "\n- `{}:{}:{v}`",
+                                        lib.group, lib.artifact
+                                    ));
+                                }
+                            } else {
+                                text.push_str(&format!("\n- `{member_key}` (unresolved)"));
+                            }
+                        }
+                        text
+                    }
+                    ResolvedCatalogEntry::Version(cat, v) => {
+                        let mut text = format!(
+                            "**Version Catalog Version** (`{}`)\n\n`{} = \"{}\"`",
+                            cat.rel_path, v.key, v.value
+                        );
+                        if let Some(upd) = updates.version_key_updates.get(&v.key) {
+                            text.push_str(&format!(
+                                "\n\nUpdate available for `{}`: `{}` -> **`{}`** ({})",
+                                upd.coordinate, upd.current, upd.latest, upd.repository
+                            ));
+                        }
+                        text
+                    }
+                };
+                return Some(Hover::new(md).range(r.span.to_range()));
+            }
+            return None;
+        }
+
+        let doc_norm = doc.path.replace('\\', "/");
+        let cat = catalogs
+            .iter()
+            .find(|c| c.abs_path.replace('\\', "/") == doc_norm)
+            .or_else(|| catalogs.first())?;
+        match version_catalog::find_toml_cursor_hit(cat, at)? {
+            TomlCursorHit::VersionRef {
+                key,
+                ref_span,
+                target,
+            } => {
+                let mut md = match target {
+                    Some(v) => format!("**Version Reference** `[versions] {key}` = **`{}`**", v.value),
+                    None => format!("**Unresolved Version Reference** `{key}`"),
+                };
+                if let Some(upd) = updates.version_key_updates.get(key) {
+                    md.push_str(&format!(
+                        "\n\nUpdate available: `{}` -> **`{}`** ({})",
+                        upd.current, upd.latest, upd.repository
+                    ));
+                }
+                Some(Hover::new(md).range(ref_span.to_range()))
+            }
+            TomlCursorHit::BundleMember {
+                key,
+                member_span,
+                target,
+            } => {
+                let md = match target {
+                    Some(lib) => {
+                        let v = cat.resolve_version(&lib.version).unwrap_or("unversioned");
+                        format!("**Bundle Library** `{key}`\n\n`{}:{}:{v}`", lib.group, lib.artifact)
+                    }
+                    None => format!("**Unresolved Bundle Library** `{key}`"),
+                };
+                Some(Hover::new(md).range(member_span.to_range()))
+            }
+            TomlCursorHit::VersionDecl(v) => {
+                let upd = updates.version_key_updates.get(&v.key)?;
+                let md = format!(
+                    "**Version Update Available** (`{}`)\n\n`{}` -> **`{}`** ({})",
+                    upd.coordinate, upd.current, upd.latest, upd.repository
+                );
+                Some(Hover::new(md).range(v.value_span.to_range()))
+            }
+            TomlCursorHit::LibraryDecl(lib) => {
+                let coord = format!("{}:{}", lib.group, lib.artifact);
+                let upd = updates.updates.get(&coord)?;
+                let md = format!(
+                    "**Library Update Available** (`{coord}`)\n\n`{}` -> **`{}`** ({})",
+                    upd.current, upd.latest, upd.repository
+                );
+                Some(Hover::new(md).range(lib.key_span.to_range()))
+            }
+            TomlCursorHit::PluginDecl(p) => {
+                let coord = format!("plugin:{}", p.id);
+                let upd = updates.updates.get(&coord)?;
+                let md = format!(
+                    "**Plugin Update Available** (`{}`)\n\n`{}` -> **`{}`** ({})",
+                    p.id, upd.current, upd.latest, upd.repository
+                );
+                Some(Hover::new(md).range(p.key_span.to_range()))
+            }
+        }
+    }
+}
+
+impl InlayHints for AndroidOToolkit {
+    fn inlay_hints(&mut self, doc: &Document, range: Range) -> Vec<InlayHint> {
+        let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
+        let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
+        if !is_gradle && !is_catalog {
+            return Vec::new();
+        }
+
+        let catalogs = self.catalogs_for_document(doc);
+        if catalogs.is_empty() {
+            return Vec::new();
+        }
+        let updates = self.cached_updates_for_document(doc);
+        let mut hints = Vec::new();
+
+        if is_gradle {
+            let aliases: Vec<&str> = catalogs.iter().map(|c| c.alias.as_str()).collect();
+            let refs = version_catalog::extract_gradle_catalog_refs(
+                &doc.text,
+                &aliases,
+                range.start.line,
+                range.end.line,
+            );
+            for r in refs {
+                let Some(resolved) = version_catalog::resolve_gradle_ref(&catalogs, &r) else {
+                    continue;
+                };
+                let end_pos = Position::new(r.span.line, r.span.end_col);
+                let hint = match resolved {
+                    ResolvedCatalogEntry::Library(cat, lib) => {
+                        let coord = format!("{}:{}", lib.group, lib.artifact);
+                        let ver = cat.resolve_version(&lib.version);
+                        let label = match (ver, updates.updates.get(&coord)) {
+                            (Some(v), Some(u)) => format!(": {v} ↑ {}", u.latest),
+                            (Some(v), None) => format!(": {v}"),
+                            (None, _) => continue,
+                        };
+                        InlayHint::new(end_pos, label)
+                            .kind(InlayKind::Type)
+                            .tooltip(coord)
+                            .padding_left()
+                    }
+                    ResolvedCatalogEntry::Plugin(cat, p) => {
+                        let coord = format!("plugin:{}", p.id);
+                        let ver = cat.resolve_version(&p.version);
+                        let label = match (ver, updates.updates.get(&coord)) {
+                            (Some(v), Some(u)) => format!(": {v} ↑ {}", u.latest),
+                            (Some(v), None) => format!(": {v}"),
+                            (None, _) => continue,
+                        };
+                        InlayHint::new(end_pos, label)
+                            .kind(InlayKind::Type)
+                            .tooltip(p.id.clone())
+                            .padding_left()
+                    }
+                    ResolvedCatalogEntry::Bundle(_, b) => InlayHint::new(
+                        end_pos,
+                        format!(": {} libs", b.members.len()),
+                    )
+                    .kind(InlayKind::Type)
+                    .padding_left(),
+                    ResolvedCatalogEntry::Version(_, v) => {
+                        let label = match updates.version_key_updates.get(&v.key) {
+                            Some(u) => format!(": {} ↑ {}", v.value, u.latest),
+                            None => format!(": {}", v.value),
+                        };
+                        InlayHint::new(end_pos, label)
+                            .kind(InlayKind::Type)
+                            .padding_left()
+                    }
+                };
+                hints.push(hint);
+            }
+            return hints;
+        }
+
+        let doc_norm = doc.path.replace('\\', "/");
+        let Some(cat) = catalogs
+            .iter()
+            .find(|c| c.abs_path.replace('\\', "/") == doc_norm)
+            .or_else(|| catalogs.first())
+        else {
+            return Vec::new();
+        };
+
+        for ver in &cat.versions {
+            if ver.value_span.line < range.start.line || ver.value_span.line > range.end.line {
+                continue;
+            }
+            if let Some(upd) = updates.version_key_updates.get(&ver.key) {
+                hints.push(
+                    InlayHint::new(
+                        Position::new(ver.value_span.line, ver.value_span.end_col + 1),
+                        format!("↑ {}", upd.latest),
+                    )
+                    .kind(InlayKind::Other)
+                    .tooltip(format!(
+                        "{}: {} -> {} ({})",
+                        upd.coordinate, upd.current, upd.latest, upd.repository
+                    ))
+                    .padding_left(),
+                );
+            }
+        }
+        for lib in &cat.libraries {
+            if lib.value_span.line < range.start.line || lib.value_span.line > range.end.line {
+                continue;
+            }
+            if let (VersionSpec::Ref(vref), Some(span)) = (&lib.version, lib.version_ref_span) {
+                if let Some(resolved) = cat.find_version_by_key(vref) {
+                    let coord = format!("{}:{}", lib.group, lib.artifact);
+                    let label = match updates
+                        .updates
+                        .get(&coord)
+                        .or_else(|| updates.version_key_updates.get(vref))
+                    {
+                        Some(upd) => format!("= {} ↑ {}", resolved.value, upd.latest),
+                        None => format!("= {}", resolved.value),
+                    };
+                    hints.push(
+                        InlayHint::new(Position::new(span.line, span.end_col + 1), label)
+                            .kind(InlayKind::Type)
+                            .padding_left(),
+                    );
+                }
+            } else {
+                let coord = format!("{}:{}", lib.group, lib.artifact);
+                if let Some(upd) = updates.updates.get(&coord) {
+                    hints.push(
+                        InlayHint::new(
+                            Position::new(lib.value_span.line, lib.value_span.end_col),
+                            format!("↑ {}", upd.latest),
+                        )
+                        .kind(InlayKind::Other)
+                        .padding_left(),
+                    );
+                }
+            }
+        }
+        for plugin in &cat.plugins {
+            if plugin.value_span.line < range.start.line || plugin.value_span.line > range.end.line
+            {
+                continue;
+            }
+            if let (VersionSpec::Ref(vref), Some(span)) =
+                (&plugin.version, plugin.version_ref_span)
+            {
+                if let Some(resolved) = cat.find_version_by_key(vref) {
+                    let coord = format!("plugin:{}", plugin.id);
+                    let label = match updates
+                        .updates
+                        .get(&coord)
+                        .or_else(|| updates.version_key_updates.get(vref))
+                    {
+                        Some(upd) => format!("= {} ↑ {}", resolved.value, upd.latest),
+                        None => format!("= {}", resolved.value),
+                    };
+                    hints.push(
+                        InlayHint::new(Position::new(span.line, span.end_col + 1), label)
+                            .kind(InlayKind::Type)
+                            .padding_left(),
+                    );
+                }
+            } else {
+                let coord = format!("plugin:{}", plugin.id);
+                if let Some(upd) = updates.updates.get(&coord) {
+                    hints.push(
+                        InlayHint::new(
+                            Position::new(plugin.value_span.line, plugin.value_span.end_col),
+                            format!("↑ {}", upd.latest),
+                        )
+                        .kind(InlayKind::Other)
+                        .padding_left(),
+                    );
+                }
+            }
+        }
+        hints
+    }
+}
+
+impl LanguageFeatures for AndroidOToolkit {
+    fn code_lenses(&mut self, doc: &Document) -> Vec<CodeLens> {
+        let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
+        let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
+        if !is_gradle && !is_catalog {
+            return Vec::new();
+        }
+
+        let catalogs = self.catalogs_for_document(doc);
+        if catalogs.is_empty() {
+            return Vec::new();
+        }
+        let updates = self.cached_updates_for_document(doc);
+        let mut lenses = Vec::new();
+
+        if is_gradle {
+            if updates.updates.is_empty() && updates.version_key_updates.is_empty() {
+                return lenses;
+            }
+            let aliases: Vec<&str> = catalogs.iter().map(|c| c.alias.as_str()).collect();
+            let refs = version_catalog::extract_gradle_catalog_refs(&doc.text, &aliases, 0, u32::MAX);
+            for r in refs {
+                let Some(resolved) = version_catalog::resolve_gradle_ref(&catalogs, &r) else {
+                    continue;
+                };
+                match resolved {
+                    ResolvedCatalogEntry::Library(cat, lib) => {
+                        let coord = format!("{}:{}", lib.group, lib.artifact);
+                        if let Some(upd) = updates.updates.get(&coord)
+                            && resolve_update_target(cat, "library", &lib.key).is_some()
+                        {
+                            lenses.push(CodeLens {
+                                range: r.span.to_range(),
+                                title: format!("↑ Update to {}", upd.latest),
+                                command: "catalog.apply-update".into(),
+                                argument: make_apply_update_arg(
+                                    &cat.abs_path,
+                                    "library",
+                                    &lib.key,
+                                    &upd.latest,
+                                    &coord,
+                                ),
+                            });
+                        }
+                    }
+                    ResolvedCatalogEntry::Plugin(cat, p) => {
+                        let coord = format!("plugin:{}", p.id);
+                        if let Some(upd) = updates.updates.get(&coord)
+                            && resolve_update_target(cat, "plugin", &p.key).is_some()
+                        {
+                            lenses.push(CodeLens {
+                                range: r.span.to_range(),
+                                title: format!("↑ Update to {}", upd.latest),
+                                command: "catalog.apply-update".into(),
+                                argument: make_apply_update_arg(
+                                    &cat.abs_path,
+                                    "plugin",
+                                    &p.key,
+                                    &upd.latest,
+                                    &coord,
+                                ),
+                            });
+                        }
+                    }
+                    ResolvedCatalogEntry::Version(cat, v) => {
+                        if let Some(upd) = updates.version_key_updates.get(&v.key) {
+                            lenses.push(CodeLens {
+                                range: r.span.to_range(),
+                                title: format!("↑ Update to {}", upd.latest),
+                                command: "catalog.apply-update".into(),
+                                argument: make_apply_update_arg(
+                                    &cat.abs_path,
+                                    "version",
+                                    &v.key,
+                                    &upd.latest,
+                                    &upd.coordinate,
+                                ),
+                            });
+                        }
+                    }
+                    ResolvedCatalogEntry::Bundle(_, _) => {}
+                }
+            }
+            return lenses;
+        }
+
+        let doc_norm = doc.path.replace('\\', "/");
+        let Some(cat) = catalogs
+            .iter()
+            .find(|c| c.abs_path.replace('\\', "/") == doc_norm)
+            .or_else(|| catalogs.first())
+        else {
+            return Vec::new();
+        };
+
+        if updates.updates.is_empty()
+            && updates.version_key_updates.is_empty()
+            && (!cat.libraries.is_empty() || !cat.plugins.is_empty())
+        {
+            lenses.push(CodeLens {
+                range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+                title: "⟳ Check latest versions".into(),
+                command: "catalog.check-updates".into(),
+                argument: Some("silent".into()),
+            });
+            return lenses;
+        }
+
+        for ver in &cat.versions {
+            if let Some(upd) = updates.version_key_updates.get(&ver.key) {
+                lenses.push(CodeLens {
+                    range: ver.key_span.to_range(),
+                    title: format!("↑ Update to {} ({})", upd.latest, upd.repository),
+                    command: "catalog.apply-update".into(),
+                    argument: make_apply_update_arg(
+                        &cat.abs_path,
+                        "version",
+                        &ver.key,
+                        &upd.latest,
+                        &upd.coordinate,
+                    ),
+                });
+            }
+        }
+        for lib in &cat.libraries {
+            let coord = format!("{}:{}", lib.group, lib.artifact);
+            if let Some(upd) = updates.updates.get(&coord)
+                && resolve_update_target(cat, "library", &lib.key).is_some()
+            {
+                lenses.push(CodeLens {
+                    range: lib.key_span.to_range(),
+                    title: format!("↑ Update to {} ({})", upd.latest, upd.repository),
+                    command: "catalog.apply-update".into(),
+                    argument: make_apply_update_arg(
+                        &cat.abs_path,
+                        "library",
+                        &lib.key,
+                        &upd.latest,
+                        &coord,
+                    ),
+                });
+            }
+        }
+        for p in &cat.plugins {
+            let coord = format!("plugin:{}", p.id);
+            if let Some(upd) = updates.updates.get(&coord)
+                && resolve_update_target(cat, "plugin", &p.key).is_some()
+            {
+                lenses.push(CodeLens {
+                    range: p.key_span.to_range(),
+                    title: format!("↑ Update to {} ({})", upd.latest, upd.repository),
+                    command: "catalog.apply-update".into(),
+                    argument: make_apply_update_arg(
+                        &cat.abs_path,
+                        "plugin",
+                        &p.key,
+                        &upd.latest,
+                        &coord,
+                    ),
+                });
+            }
+        }
+        lenses
+    }
+}
+
+register_plugin!(
+    AndroidOToolkit,
+    views,
+    run_configurations,
+    providers,
+    hover,
+    inlay_hints,
+    language_features
+);
 
 #[cfg(test)]
 mod tests {
@@ -2807,5 +4312,313 @@ android {
             .expect("xml-to-svg")
             .expect("some");
         assert!(msg.contains("temporary tab"));
+    }
+
+    #[test]
+    fn version_catalog_providers_and_online_update_check_work_end_to_end() {
+        use openidea_plugin::{HttpResponse, Severity};
+
+        let mock = MockHost::install().with_capabilities(&[
+            "project.read",
+            "storage",
+            "process:adb",
+            "net:dl.google.com",
+            "net:repo1.maven.org",
+            "net:plugins.gradle.org",
+        ]);
+        mock.set_project_root(Some("/work/shop"));
+        let toml_text = r#"[versions]
+agp = "8.7.2"
+coreKtx = "1.13.1"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+"#;
+        mock.add_file("gradle/libs.versions.toml", toml_text);
+        let gradle_text =
+            "plugins {\n    alias(libs.plugins.android.application)\n}\ndependencies {\n    implementation(libs.androidx.core.ktx)\n}\n";
+        mock.add_file("app/build.gradle.kts", gradle_text);
+
+        mock.on_fetch(|req| {
+            if req.url.contains("androidx/core/core-ktx") {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: b"<metadata><versioning><versions><version>1.13.1</version><version>1.15.0</version><version>1.16.0-alpha01</version></versions></versioning></metadata>".to_vec(),
+                })
+            } else {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: b"<metadata><versioning><versions><version>8.7.2</version></versions></versioning></metadata>".to_vec(),
+                })
+            }
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        // Non-gradle Kotlin file short-circuits cleanly
+        let non_gradle = Document {
+            path: "/work/shop/app/src/main/java/MainActivity.kt".into(),
+            language: "kotlin".into(),
+            version: 1,
+            text: "val x = libs.androidx.core.ktx".into(),
+        };
+        assert!(plugin.definition(&non_gradle, Position::new(0, 12)).is_empty());
+
+        // Definition & Hover & InlayHints on build.gradle.kts
+        let gradle_doc = Document {
+            path: "/work/shop/app/build.gradle.kts".into(),
+            language: "kotlin".into(),
+            version: 1,
+            text: gradle_text.into(),
+        };
+        let defs = plugin.definition(&gradle_doc, Position::new(4, 24));
+        assert_eq!(defs.len(), 1);
+        assert!(defs[0].path.ends_with("gradle/libs.versions.toml"));
+        assert_eq!(defs[0].range.start.line, 5);
+
+        let hover = plugin
+            .hover(&gradle_doc, Position::new(4, 24))
+            .expect("hover on libs.androidx.core.ktx");
+        assert!(hover.markdown.contains("androidx.core:core-ktx:1.13.1"));
+
+        let hints = plugin.inlay_hints(
+            &gradle_doc,
+            Range::new(Position::new(0, 0), Position::new(10, 0)),
+        );
+        assert!(hints.iter().any(|h| h.label.contains("1.13.1")));
+        assert!(hints.iter().any(|h| h.label.contains("8.7.2")));
+
+        // Completion on `libs.androidx.` (already has closing `)`) -> segment-aligned `core.ktx` without duplicate `)`
+        let comp_doc = Document {
+            path: "/work/shop/app/build.gradle.kts".into(),
+            language: "kotlin".into(),
+            version: 2,
+            text: "implementation(libs.androidx.)".into(),
+        };
+        let items = plugin.completion(&comp_doc, Position::new(0, 29), Some("."));
+        assert!(items.iter().any(|i| i.label == "core.ktx" && i.insert_text == "core.ktx"));
+
+        // Completion on `implementation(libs.` without closing `)` auto-appends `)`
+        let comp_open = Document {
+            path: "/work/shop/app/build.gradle.kts".into(),
+            language: "kotlin".into(),
+            version: 3,
+            text: "dependencies {\n    implementation(libs.\n}".into(),
+        };
+        let items_open = plugin.completion(&comp_open, Position::new(1, 24), Some("."));
+        assert!(items_open
+            .iter()
+            .any(|i| i.label == "androidx.core.ktx" && i.insert_text == "androidx.core.ktx)"));
+
+        // Gradle DSL keyword completion inside `dependencies { ... }` suggests `implementation($1)$0`
+        let comp_dsl = Document {
+            path: "/work/shop/app/build.gradle.kts".into(),
+            language: "kotlin".into(),
+            version: 4,
+            text: "dependencies {\n    imp\n}".into(),
+        };
+        let items_dsl = plugin.completion(&comp_dsl, Position::new(1, 7), None);
+        assert!(items_dsl
+            .iter()
+            .any(|i| i.label == "implementation" && i.snippet && i.insert_text == "implementation($1)$0"));
+
+        // On-demand online check fetches updates, publishes Hint diagnostic, and enriches Hover/InlayHints
+        let msg = plugin
+            .run_command("catalog.check-updates", &inv, None)
+            .expect("check-updates")
+            .expect("some");
+        assert!(msg.contains("1 update(s)"));
+
+        let diags = mock.diagnostics();
+        let toml_diags = diags
+            .get("/work/shop/gradle/libs.versions.toml")
+            .expect("toml diagnostics");
+        assert!(toml_diags.len() >= 2);
+        assert!(toml_diags.iter().all(|d| d.severity == Severity::Info));
+        assert!(toml_diags.iter().any(|d| d.message.contains("1.15.0")));
+
+        let hover_after = plugin
+            .hover(&gradle_doc, Position::new(4, 24))
+            .expect("hover after check");
+        assert!(hover_after.markdown.contains("1.15.0"));
+
+        let toml_doc = Document {
+            path: "/work/shop/gradle/libs.versions.toml".into(),
+            language: "toml".into(),
+            version: 1,
+            text: toml_text.into(),
+        };
+        let toml_hints = plugin.inlay_hints(
+            &toml_doc,
+            Range::new(Position::new(0, 0), Position::new(12, 0)),
+        );
+        assert!(toml_hints.iter().any(|h| h.label.contains("↑ 1.15.0")));
+        assert!(toml_hints.iter().any(|h| h.label.contains("= 1.13.1 ↑ 1.15.0")));
+    }
+
+    #[test]
+    fn version_catalog_auto_check_code_lens_quick_fix_and_apply_update_work() {
+        use openidea_plugin::{HttpResponse, Severity};
+
+        let mock = MockHost::install().with_capabilities(&[
+            "project.read",
+            "project.write",
+            "events",
+            "storage",
+            "process:adb",
+            "net:dl.google.com",
+            "net:repo1.maven.org",
+            "net:plugins.gradle.org",
+        ]);
+        mock.set_project_root(Some("/work/shop"));
+        let toml_text = r#"[versions]
+coreKtx = "1.13.1"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+okhttp = "com.squareup.okhttp3:okhttp:4.11.0"
+"#;
+        mock.add_file("gradle/libs.versions.toml", toml_text);
+        let gradle_text = "dependencies {\n    implementation(libs.androidx.core.ktx)\n    implementation(libs.okhttp)\n}\n";
+        mock.add_file("app/build.gradle.kts", gradle_text);
+
+        mock.on_fetch(|req| {
+            if req.url.contains("androidx/core/core-ktx") {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: b"<metadata><versioning><versions><version>1.13.1</version><version>1.15.0</version></versions></versioning></metadata>".to_vec(),
+                })
+            } else {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: b"<metadata><versioning><versions><version>4.11.0</version><version>4.12.0</version></versions></versioning></metadata>".to_vec(),
+                })
+            }
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        let toml_doc = Document {
+            path: "/work/shop/gradle/libs.versions.toml".into(),
+            language: "toml".into(),
+            version: 1,
+            text: toml_text.into(),
+        };
+        let gradle_doc = Document {
+            path: "/work/shop/app/build.gradle.kts".into(),
+            language: "kotlin".into(),
+            version: 1,
+            text: gradle_text.into(),
+        };
+
+        // Before auto-check, line 0 of libs.versions.toml offers a 1-click refresh CodeLens.
+        let initial_lenses = plugin.code_lenses(&toml_doc);
+        assert_eq!(initial_lenses.len(), 1);
+        assert_eq!(initial_lenses[0].command, "catalog.check-updates");
+        assert_eq!(initial_lenses[0].argument.as_deref(), Some("silent"));
+
+        // Opening build.gradle.kts triggers silent auto-discovery (no report tab opened).
+        plugin.handle_events(&[Event::FileOpened("/work/shop/app/build.gradle.kts".into())], &inv);
+
+        // Info diagnostics are published for BOTH libs.versions.toml and build.gradle.kts
+        // so OpenIDEA hover tooltips show clickable Quick Fix links on every dependency.
+        let diags = mock.diagnostics();
+        let gradle_diags = diags
+            .get("/work/shop/app/build.gradle.kts")
+            .expect("gradle diagnostics");
+        assert_eq!(gradle_diags.len(), 2);
+        assert!(gradle_diags.iter().all(|d| d.severity == Severity::Info));
+
+        // CodeLenses appear on every outdated dependency in both Gradle and TOML.
+        let gradle_lenses = plugin.code_lenses(&gradle_doc);
+        assert_eq!(gradle_lenses.len(), 2);
+        assert!(gradle_lenses.iter().any(|l| l.title == "↑ Update to 1.15.0"));
+        assert!(gradle_lenses.iter().any(|l| l.title == "↑ Update to 4.12.0"));
+
+        let toml_lenses = plugin.code_lenses(&toml_doc);
+        assert!(toml_lenses.iter().any(|l| l.title.contains("1.15.0")));
+        assert!(toml_lenses.iter().any(|l| l.title.contains("4.12.0")));
+
+        // Preferred Quick Fix CodeAction works on build.gradle.kts line 1 (libs.androidx.core.ktx)
+        let actions = plugin.code_actions(
+            &gradle_doc,
+            Range::new(Position::new(1, 19), Position::new(1, 41)),
+        );
+        assert_eq!(actions.len(), 1);
+        assert!(actions[0].preferred);
+        assert_eq!(actions[0].kind.as_deref(), Some("quickfix"));
+        assert_eq!(actions[0].edits[0].0, "/work/shop/gradle/libs.versions.toml");
+        assert_eq!(actions[0].edits[0].1[0].text, "1.15.0");
+
+        // Clicking the CodeLens for core-ktx updates `coreKtx = "1.13.1"` -> `"1.15.0"` in-place.
+        let core_lens = gradle_lenses
+            .iter()
+            .find(|l| l.title == "↑ Update to 1.15.0")
+            .expect("core-ktx lens");
+        let msg = plugin
+            .run_command(&core_lens.command, &inv, core_lens.argument.as_deref())
+            .expect("apply update coreKtx")
+            .expect("some");
+        assert!(msg.contains("1.15.0"));
+
+        // Clicking the CodeLens for inline okhttp updates `"com.squareup.okhttp3:okhttp:4.11.0"` -> `:4.12.0"`.
+        let okhttp_lens = gradle_lenses
+            .iter()
+            .find(|l| l.title == "↑ Update to 4.12.0")
+            .expect("okhttp lens");
+        let msg2 = plugin
+            .run_command(&okhttp_lens.command, &inv, okhttp_lens.argument.as_deref())
+            .expect("apply update okhttp")
+            .expect("some");
+        assert!(msg2.contains("4.12.0"));
+
+        let updated_toml = inv
+            .project()
+            .expect("project")
+            .read_file("gradle/libs.versions.toml")
+            .expect("read updated toml");
+        assert!(updated_toml.contains(r#"coreKtx = "1.15.0""#));
+        assert!(updated_toml.contains(r#"okhttp = "com.squareup.okhttp3:okhttp:4.12.0""#));
+
+        // After applying both updates, Gradle lenses are completely cleared.
+        assert!(plugin.code_lenses(&gradle_doc).is_empty());
+    }
+
+    #[test]
+    fn version_catalog_update_check_degrades_gracefully_when_net_denied() {
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/shop"));
+        mock.add_file(
+            "gradle/libs.versions.toml",
+            "[libraries]\nokhttp = \"com.squareup.okhttp3:okhttp:4.11.0\"\n",
+        );
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        let msg = plugin
+            .run_command("catalog.check-updates", &inv, None)
+            .expect("graceful degradation")
+            .expect("some");
+        assert!(msg.contains("0 update(s)"));
     }
 }
