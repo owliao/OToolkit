@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 8
+- **Total Sessions**: 9
 - **Last Active**: 2026-11-30
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~300 | Active |
+| `journal-1.md` | ~322 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 9 | 2026-11-30 | Step 6.1: Android Resource Navigation & Inline Color Preview | `d828baf` | `main` |
 | 8 | 2026-11-30 | Step 5.2: Gradle Version Catalog Navigation, Completion & 1-Click Update | `23160a3` | `main` |
 | 7 | 2026-11-29 | Phase 5 (M4 Step 5.1): VectorDrawable Live Preview & SVG Converter | `74be03d`, `0b1b457` | `main` |
 | 6 | 2026-11-29 | Phase 4 (M3): WebView Logcat & AVD Emulator Launcher (v0.3.0) | `dde29a4`, `6a9bf2e` | `main` |

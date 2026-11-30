@@ -23,7 +23,8 @@
 | **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 6 / 6 | ✅ 已完成 | 68 单测（含 `MockHost`）+ `clippy` + `openidea-plugin build/check` 全绿（`458.3 KiB`）；待手工真机回归 & `pack` 上架 |
 | **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 4 / 4 | ✅ 已完成 | 80 单测 + `clippy` + `openidea-plugin build/check` 全绿（`548.9 KiB`）；真机/模拟器实测通过（Run 配置/ANSI 分级着色包名 Logcat/APK 安装） |
 | **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 5 / 5 | ✅ 已完成 | 零打包 `web/logcat/` + 堆栈跳转 + AVD 一键启动 + 30k 行压测与全量门禁全绿 |
-| **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 2 / 3 | ✅ 已完成（5.3 暂缓） | Step 5.1 & 5.2 已实测归档，Step 5.3 暂缓 |
+| **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 2 / 3 | ✅ 已完成（5.3 暂缓） | Step 5.1 & 5.2 已实测归档并发布 `v0.4.0`，Step 5.3 暂缓 |
+| **Phase 6 (M5)** | Android 高阶工具与上架（资源导航 / 文件浏览器 / APK 分析 / 打包） | 1 / 4 | 🚧 进行中 | Step 6.1 已实现待实测，后续 6.2 → 6.3 → 6.4 |
 
 ### 全量 Step 进度追踪表
 
@@ -58,6 +59,10 @@
 | **5.1** | M4 | `VectorDrawable` XML 实时预览 & SVG 互转 | FR-09 | ✅ 已完成 | `11-29-m4-vectordrawable-preview` | `74be03d` | 2026-11-29 |
 | **5.2** | M4 | `libs.versions.toml`（Version Catalog）跳转、补全与一键升级 | FR-09 | ✅ 已完成 | `11-29-m4-version-catalog` | `23160a3` | 2026-11-30 |
 | **5.3** | M4 | `strings.xml` 多语言表格编辑 | FR-09 | ⏸ 暂缓 | `11-29-m4-strings-i18n-editor` | — | 2026-11-30 |
+| **6.1** | M5 | Android 资源导航与行内色块预览（`R.*` / `@res` + `colors.xml`） | FR-10 | ✅ 已完成 | `11-30-m5-android-resource-nav` | `d828baf` | 2026-11-30 |
+| **6.2** | M5 | Device File Explorer（设备 & Debug App 沙盒文件浏览器） | FR-11 | 🚧 进行中 | `11-30-m5-device-file-explorer` | — | 2026-11-30 |
+| **6.3** | M5 | APK Analyzer（`.apk` 体积分布与 Manifest 分析 Custom Editor） | FR-12 | ⬜ 未开始 | `11-30-m5-apk-analyzer` | — | 2026-11-30 |
+| **6.4** | M5 | `v0.5.0` 签名打包（`.oiplugin`）与市场发布清单 | NFR-06 | ⬜ 未开始 | `11-30-m5-release-packaging` | — | 2026-11-30 |
 
 ---
 

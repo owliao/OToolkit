@@ -298,3 +298,25 @@ Completed and live-verified M4 Step 5.2: static line-tracking TOML parser, Gradl
 ### Status
 
 [OK] **Completed**
+
+
+## Session 9: Step 6.1: Android Resource Navigation & Inline Color Preview
+<!-- trellis-session: v=2 fp=349ebb5ed117ab2c -->
+
+**Date**: 2026-11-30
+**Task**: Step 6.1: Android Resource Navigation & Inline Color Preview
+**Branch**: `main`
+
+### Summary
+
+Completed and live-verified M5 Step 6.1: workspace Android resource indexer (values*, layout @+id, file resources), R.*/@res Go-to-Definition, multi-locale Hover, Inlay Hints, segment-aligned Completion, native gutter Color Swatch & Color Picker (read-only for symbolic refs), and 105/105 passing tests.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `d828baf` | feat(resources): add Android R.*/@res navigation, completion, hover, inlay hints, and inline color picker |
+
+### Status
+
+[OK] **Completed**
