@@ -320,3 +320,25 @@ Completed and live-verified M5 Step 6.1: workspace Android resource indexer (val
 ### Status
 
 [OK] **Completed**
+
+
+## Session 10: Step 6.2: Device File Explorer (Standard & run-as Sandbox)
+<!-- trellis-session: v=2 fp=9fbc4d425813a59a -->
+
+**Date**: 2026-11-30
+**Task**: Step 6.2: Device File Explorer (Standard & run-as Sandbox)
+**Branch**: `main`
+
+### Summary
+
+Completed and live-verified M5 Step 6.2: zero-bundler Device Files WebView (android.files), pure-Rust toybox/busybox ls -la parser & base64 decoder, path/delete security validators, standard & Debug App run-as sandbox browse/pull/open/upload/mkdir/delete, and 109/109 passing tests.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0c7be05` | feat(files): add Device File Explorer with standard and run-as sandbox browsing |
+
+### Status
+
+[OK] **Completed**
