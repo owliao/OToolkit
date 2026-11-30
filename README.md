@@ -3,12 +3,20 @@
 All-in-one Android device debugging & workflow plugin for **OpenIDEA** — bringing Device Center, ADB Wi-Fi, ADB Idea actions, binary-safe screenshots, native Logcat, and Scrcpy screen mirroring directly into your IDE without switching windows.
 
 - **Plugin ID**: `owliao.android-otoolkit`
-- **Version**: `0.3.0` (M3 Professional WebView Logcat & AVD Emulator Release)
+- **Version**: `0.4.0` (M4 Android Ecosystem Extensions Release)
 - **Target Runtime**: OpenIDEA `^1.4` (`wasm32-wasip2`, zero-blocking UI)
 
 ---
 
-## Features (`v0.3.0`)
+## Features (`v0.4.0`)
+
+- **📦 Gradle Version Catalog (`libs.versions.toml`) Intelligence & 1-Click Upgrades (M4)**
+  - **Go to Definition & Hover**: Jump from `libs.*`, `libs.plugins.*`, `libs.bundles.*`, and `libs.versions.*` in `build.gradle(.kts)` directly to `gradle/libs.versions.toml` (plus custom `versionCatalogs` in `settings.gradle(.kts)`), and jump inside `*.versions.toml` across `version.ref` and `[bundles]` members.
+  - **Smart Gradle DSL & Catalog Completion**: Context-aware snippets inside `dependencies { }` (`implementation($1)$0`, `testImplementation($1)$0`, `ksp($1)$0`, etc.) and `plugins { }` (`alias($1)$0`, `id("$1")$0`), pre-dot and segment-aligned multi-dot catalog completion with automatic closing `)`, plus `version.ref` / `[bundles]` completion inside TOML.
+  - **Automatic Update Hints & 1-Click Version Upgrade**: Silently checks Google Maven, Maven Central, and Gradle Plugin Portal on file open/save (optional `events` + `net:*`), surfacing latest stable versions via inline **Inlay Hints**, clickable **`↑ Update to <latest>` CodeLenses**, and **Hover / `Alt+Enter` Quick Fixes** that update `libs.versions.toml` in place (with editor Undo support).
+- **🎨 Android `VectorDrawable` Live Preview & Bidirectional SVG Converter (M4)**
+  - Split Custom Editor (`web/vector/`, zero-bundler Vanilla HTML/CSS/JS) opens automatically beside `ic_*.xml` / `vd_*.xml` / `vec_*.xml` (and via `Open With` for any `*.xml`), rendering `<vector>`, `<group>` transforms, `<path>`, `<clip-path>`, `trimPath*`, `#AARRGGBB`, and `<gradient>` in real time with zoom/pan, grid, checkerboard/light/dark backgrounds, and tint preview.
+  - Bidirectional conversion between SVG and Android `VectorDrawable` XML via toolbar buttons or Project View right-click menu (`vector.svg-to-xml` / `vector.xml-to-svg`), with automatic Android resource name sanitization and temporary-tab fallback when `project.write` is ungranted.
 
 - **🪵 Persistent Professional WebView Logcat (`android.logcat`, M3)**
   - Dedicated bottom tool window (`web/logcat/`, zero-bundler pure Vanilla HTML/CSS/JS) bound to OpenIDEA CSS Design Tokens (dark/light theme adaptive).
@@ -68,7 +76,10 @@ Android OToolkit strictly follows the **principle of least privilege** and never
 | `process:scrcpy` | Optional | Launch Scrcpy screen mirroring in a managed Terminal tab |
 | `process:gradle` | Optional | Lightweight Gradle Build & Run (`Android: Build, Install & Run` and top-bar Run Configurations) |
 | `process:emulator` | Optional | List local AVDs (`emulator -list-avds`) and launch emulators in managed Terminal tabs |
-| `project.write` | Optional | Save screenshots into a custom project-relative `android.screenshotDir` (defaults to plugin private directory without requiring `project.write`) |
+| `project.write` | Optional | Save screenshots into custom `android.screenshotDir`, save converted SVG/VectorDrawable files, or write Version Catalog updates |
+| `editor.read` / `editor.write` | Optional | Read open editor buffers and apply native Undo-able 1-click Version Catalog upgrades |
+| `events` | Optional | Observe `file-opened` / `file-saved` events to silently check Version Catalog updates in the background |
+| `net:dl.google.com` / `net:repo1.maven.org` / `net:plugins.gradle.org` | Optional | Query remote `maven-metadata.xml` for latest stable Android/Maven/Gradle plugin versions (gracefully skipped if ungranted or offline) |
 
 ---
 
@@ -98,6 +109,10 @@ Android OToolkit strictly follows the **principle of least privilege** and never
 | `device.logcat` | Android: Open Logcat |
 | `device.shell` | Android: Open ADB Shell |
 | `device.screenshot` | Android: Take Screenshot |
+| `vector.svg-to-xml` | Android: Convert SVG to VectorDrawable XML |
+| `vector.xml-to-svg` | Android: Convert VectorDrawable XML to SVG |
+| `catalog.check-updates` | Android: Refresh Version Catalog Updates |
+| `catalog.apply-update` | Android: Update Version Catalog Dependency |
 
 ---
 
