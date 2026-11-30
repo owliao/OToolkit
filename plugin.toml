@@ -17,6 +17,8 @@ activation = [
   "on-event:file-opened",
   "on-event:file-saved",
   "on-language:kotlin",
+  "on-language:java",
+  "on-language:xml",
   "on-language:groovy",
   "on-language:toml",
 ]
@@ -93,10 +95,10 @@ priority = "option"
 layout = "tab"
 web = "web/vector/index.html"
 
-# ---------- Editor Providers (M4 Step 5.2: Gradle Version Catalog) ----------
+# ---------- Editor Providers (M4 Step 5.2 Version Catalog + M5 Step 6.1 Android Resources & Colors) ----------
 [[contributes.providers]]
-kinds = ["definition", "hover", "inlay-hints", "completion", "code-actions", "code-lenses"]
-languages = ["kotlin", "groovy", "toml"]
+kinds = ["definition", "hover", "inlay-hints", "completion", "code-actions", "code-lenses", "colors"]
+languages = ["kotlin", "java", "xml", "groovy", "toml"]
 
 # ---------- Menus ----------
 [[contributes.menus]]

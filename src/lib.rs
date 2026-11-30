@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use openidea_plugin::hover::{Hover, HoverProvider};
 use openidea_plugin::inlay_hints::{InlayHint, InlayHints, InlayKind};
-use openidea_plugin::language_features::{CodeLens, LanguageFeatures};
+use openidea_plugin::language_features::{CodeLens, ColorInfo, LanguageFeatures};
 use openidea_plugin::providers::{CodeAction, CompletionItem, CompletionKind, Document, Providers};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
@@ -28,6 +28,9 @@ use crate::error::{OToolkitError, RecoveryAction, sdk_path_hint};
 use crate::models::{
     AndroidModule, AndroidProject, AppTargetOverride, BuildVariant, Device, DeviceState,
     DeviceTransport, PendingDeployPipeline, PersistedState,
+};
+use crate::project::android_resources::{
+    self, ResourceCompletionContext, ResourceType, ResourceWorkspaceIndex,
 };
 use crate::project::normalize_activity_name;
 use crate::project::version_catalog::{
@@ -105,6 +108,8 @@ pub struct AndroidOToolkit {
     auto_checked_catalog_gen: Option<(String, u64)>,
     // Tracks recently opened Gradle build scripts so diagnostics stay synced after catalog updates.
     recent_gradle_files: HashSet<String>,
+    // Cached Android resource index (`res/values*`, `res/layout*`, `res/drawable*`, etc.) by generation.
+    resource_cache: Option<ResourceWorkspaceIndex>,
 }
 
 impl Default for AndroidOToolkit {
@@ -130,6 +135,7 @@ impl Default for AndroidOToolkit {
             catalog_updates_cache: None,
             auto_checked_catalog_gen: None,
             recent_gradle_files: HashSet::new(),
+            resource_cache: None,
         }
     }
 }
@@ -1949,6 +1955,260 @@ impl AndroidOToolkit {
         loaded
     }
 
+    fn resources_for_document(&mut self, doc: &Document) -> Option<ResourceWorkspaceIndex> {
+        let is_code = android_resources::is_android_code_file(&doc.path);
+        let is_xml = android_resources::is_android_xml_file(&doc.path);
+        if !is_code && !is_xml {
+            return None;
+        }
+
+        let Some(project) = host::project_of(&doc.path) else {
+            if is_xml {
+                let mut single = ResourceWorkspaceIndex::default();
+                single.overlay_xml_document(&doc.path, &doc.path, &doc.text);
+                return Some(single);
+            }
+            return None;
+        };
+        let Ok(raw_root) = project.root() else {
+            return None;
+        };
+        let root_norm = state::normalize_project_root(&raw_root);
+        let generation = project.generation().unwrap_or(0);
+
+        let needs_refresh = match &self.resource_cache {
+            Some(c) => c.project_root != root_norm || c.generation != generation,
+            None => true,
+        };
+        if needs_refresh {
+            let discovered = android_resources::discover_resources(&project);
+            self.resource_cache = Some(discovered);
+        }
+
+        let mut idx = self.resource_cache.clone()?;
+        if is_xml {
+            let doc_norm = doc.path.replace('\\', "/");
+            let rel = doc_norm
+                .strip_prefix(&root_norm)
+                .map(|r| r.trim_start_matches('/').to_owned())
+                .unwrap_or(doc_norm);
+            idx.overlay_xml_document(&doc.path, &rel, &doc.text);
+        }
+        Some(idx)
+    }
+
+    fn resource_definition(&mut self, doc: &Document, at: Position) -> Vec<Location> {
+        let is_code = android_resources::is_android_code_file(&doc.path);
+        let is_xml = android_resources::is_android_xml_file(&doc.path);
+        if !is_code && !is_xml {
+            return Vec::new();
+        }
+        let Some(index) = self.resources_for_document(doc) else {
+            return Vec::new();
+        };
+        let refs = if is_code {
+            android_resources::extract_code_resource_refs(&doc.text, at.line, at.line)
+        } else {
+            android_resources::extract_xml_resource_refs(&doc.text, at.line, at.line)
+        };
+        for r in refs {
+            if !r.span.contains(at) {
+                continue;
+            }
+            let entries = index.lookup(r.res_type, &r.name);
+            if !entries.is_empty() {
+                return entries
+                    .iter()
+                    .map(|e| Location {
+                        path: e.abs_path.clone(),
+                        range: e.span.to_range(),
+                    })
+                    .collect();
+            }
+        }
+        Vec::new()
+    }
+
+    fn resource_completion(&mut self, doc: &Document, at: Position) -> Vec<CompletionItem> {
+        let is_code = android_resources::is_android_code_file(&doc.path);
+        let is_xml = android_resources::is_android_xml_file(&doc.path);
+        if !is_code && !is_xml {
+            return Vec::new();
+        }
+        let ctx_kind = if is_code {
+            android_resources::find_code_resource_completion(&doc.text, at)
+        } else {
+            android_resources::find_xml_resource_completion(&doc.text, at)
+        };
+        let Some(ctx_kind) = ctx_kind else {
+            return Vec::new();
+        };
+        let Some(index) = self.resources_for_document(doc) else {
+            return Vec::new();
+        };
+
+        let mut items = Vec::new();
+        match ctx_kind {
+            ResourceCompletionContext::CodeType {
+                typed_prefix,
+                replace_range,
+            } => {
+                let pl = typed_prefix.to_ascii_lowercase();
+                for rt in ResourceType::ALL {
+                    let label = rt.as_str();
+                    if !pl.is_empty() && !label.starts_with(&pl) {
+                        continue;
+                    }
+                    let count = index.all_of_type(*rt).len();
+                    if count == 0 && !matches!(rt, ResourceType::String | ResourceType::Color | ResourceType::Drawable | ResourceType::Layout | ResourceType::Id | ResourceType::Dimen) {
+                        continue;
+                    }
+                    let mut ci = CompletionItem::new(label, CompletionKind::Module);
+                    ci.detail = Some(format!("{count} Android resource(s)"));
+                    ci.insert_text = format!("{label}.");
+                    ci.sort_text = Some(format!("{}_{label}", if count > 0 { 0 } else { 1 }));
+                    ci.replace = Some(replace_range);
+                    items.push(ci);
+                }
+            }
+            ResourceCompletionContext::CodeName {
+                res_type,
+                typed_prefix,
+                replace_range,
+            } => {
+                let pl = typed_prefix.to_ascii_lowercase();
+                for (name, entry) in index.all_of_type(res_type) {
+                    if !pl.is_empty() && !name.to_ascii_lowercase().starts_with(&pl) {
+                        continue;
+                    }
+                    let mut ci = CompletionItem::new(name, resource_completion_kind(res_type));
+                    ci.detail = resource_completion_detail(&index, entry);
+                    ci.replace = Some(replace_range);
+                    items.push(ci);
+                }
+            }
+            ResourceCompletionContext::XmlType {
+                typed_prefix,
+                replace_range,
+            } => {
+                let pl = typed_prefix.to_ascii_lowercase();
+                for rt in ResourceType::ALL {
+                    let label = rt.as_str();
+                    if !pl.is_empty() && !label.starts_with(&pl) {
+                        continue;
+                    }
+                    let count = index.all_of_type(*rt).len();
+                    if count == 0 && !matches!(rt, ResourceType::String | ResourceType::Color | ResourceType::Drawable | ResourceType::Layout | ResourceType::Id | ResourceType::Dimen | ResourceType::Style) {
+                        continue;
+                    }
+                    let mut ci = CompletionItem::new(label, CompletionKind::Module);
+                    ci.detail = Some(format!("{count} Android resource(s)"));
+                    ci.insert_text = format!("{label}/");
+                    ci.sort_text = Some(format!("{}_{label}", if count > 0 { 0 } else { 1 }));
+                    ci.replace = Some(replace_range);
+                    items.push(ci);
+                }
+            }
+            ResourceCompletionContext::XmlName {
+                res_type,
+                typed_prefix,
+                replace_range,
+            } => {
+                let pl = typed_prefix.to_ascii_lowercase();
+                for (name, entry) in index.all_of_type(res_type) {
+                    if !pl.is_empty() && !name.to_ascii_lowercase().starts_with(&pl) {
+                        continue;
+                    }
+                    let mut ci = CompletionItem::new(name, resource_completion_kind(res_type));
+                    ci.detail = resource_completion_detail(&index, entry);
+                    ci.replace = Some(replace_range);
+                    items.push(ci);
+                }
+            }
+        }
+        items
+    }
+
+    fn resource_hover(&mut self, doc: &Document, at: Position) -> Option<Hover> {
+        let is_code = android_resources::is_android_code_file(&doc.path);
+        let is_xml = android_resources::is_android_xml_file(&doc.path);
+        if !is_code && !is_xml {
+            return None;
+        }
+        let index = self.resources_for_document(doc)?;
+        let refs = if is_code {
+            android_resources::extract_code_resource_refs(&doc.text, at.line, at.line)
+        } else {
+            android_resources::extract_xml_resource_refs(&doc.text, at.line, at.line)
+        };
+        for r in refs {
+            if !r.span.contains(at) {
+                continue;
+            }
+            let entries = index.lookup(r.res_type, &r.name);
+            if entries.is_empty() {
+                continue;
+            }
+            let md = format_resource_hover_markdown(&index, r.res_type, &r.name, entries);
+            return Some(Hover::new(md).range(r.span.to_range()));
+        }
+        None
+    }
+
+    fn resource_inlay_hints(&mut self, doc: &Document, range: Range) -> Vec<InlayHint> {
+        let is_code = android_resources::is_android_code_file(&doc.path);
+        let is_xml = android_resources::is_android_xml_file(&doc.path);
+        if !is_code && !is_xml {
+            return Vec::new();
+        }
+        let Some(index) = self.resources_for_document(doc) else {
+            return Vec::new();
+        };
+        let refs = if is_code {
+            android_resources::extract_code_resource_refs(&doc.text, range.start.line, range.end.line)
+        } else {
+            android_resources::extract_xml_resource_refs(&doc.text, range.start.line, range.end.line)
+        };
+        let mut hints = Vec::new();
+        for r in refs {
+            let entries = index.lookup(r.res_type, &r.name);
+            let Some(primary) = entries.first() else {
+                continue;
+            };
+            let label = match r.res_type {
+                ResourceType::String => {
+                    let Some(val) = primary.value.as_deref() else {
+                        continue;
+                    };
+                    format!(": \"{}\"", android_resources::truncate_preview(val, 32))
+                }
+                ResourceType::Color => {
+                    if let Some((rgba, _)) = index.resolve_color(&r.name) {
+                        format!(": {}", rgba.to_hex())
+                    } else if let Some(val) = primary.value.as_deref() {
+                        format!(": {val}")
+                    } else {
+                        continue;
+                    }
+                }
+                ResourceType::Dimen | ResourceType::Bool | ResourceType::Integer => {
+                    let Some(val) = primary.value.as_deref() else {
+                        continue;
+                    };
+                    format!(": {val}")
+                }
+                _ => continue,
+            };
+            hints.push(
+                InlayHint::new(Position::new(r.span.line, r.span.end_col), label)
+                    .kind(InlayKind::Type)
+                    .tooltip(primary.rel_path.clone())
+                    .padding_left(),
+            );
+        }
+        hints
+    }
+
     fn cmd_svg_to_vector_xml(
         &mut self,
         ctx: &Invocation,
@@ -2160,6 +2420,129 @@ fn make_apply_update_arg(
         coordinate: coordinate.to_owned(),
     })
     .ok()
+}
+
+fn resource_completion_kind(res_type: ResourceType) -> CompletionKind {
+    match res_type {
+        ResourceType::Color => CompletionKind::Color,
+        ResourceType::String | ResourceType::Dimen | ResourceType::Bool | ResourceType::Integer => {
+            CompletionKind::Value
+        }
+        ResourceType::Drawable
+        | ResourceType::Mipmap
+        | ResourceType::Layout
+        | ResourceType::Menu
+        | ResourceType::Xml
+        | ResourceType::Raw
+        | ResourceType::Anim
+        | ResourceType::Animator
+        | ResourceType::Font
+        | ResourceType::Navigation => CompletionKind::File,
+        ResourceType::Style => CompletionKind::Class,
+        _ => CompletionKind::Constant,
+    }
+}
+
+fn resource_completion_detail(
+    index: &ResourceWorkspaceIndex,
+    entry: &android_resources::ResourceEntry,
+) -> Option<String> {
+    match entry.res_type {
+        ResourceType::Color => {
+            if let Some((rgba, _)) = index.resolve_color(&entry.name) {
+                Some(rgba.to_hex())
+            } else {
+                entry.value.clone().or_else(|| Some(entry.rel_path.clone()))
+            }
+        }
+        ResourceType::String => entry
+            .value
+            .as_deref()
+            .map(|v| format!("\"{}\"", android_resources::truncate_preview(v, 48)))
+            .or_else(|| Some(entry.rel_path.clone())),
+        _ => entry.value.clone().or_else(|| Some(entry.rel_path.clone())),
+    }
+}
+
+fn format_resource_hover_markdown(
+    index: &ResourceWorkspaceIndex,
+    res_type: ResourceType,
+    name: &str,
+    entries: &[android_resources::ResourceEntry],
+) -> String {
+    let type_str = res_type.as_str();
+    let mut md = format!("**Android Resource** `@{type_str}/{name}`");
+    match res_type {
+        ResourceType::Color => {
+            if let Some((rgba, chain)) = index.resolve_color(name) {
+                let resolved_hex = rgba.to_hex();
+                if chain.len() > 1 {
+                    md.push_str(&format!("\n\nResolved: **`{resolved_hex}`** (`{}`)", chain.join(" -> ")));
+                } else {
+                    md.push_str(&format!("\n\nColor: **`{resolved_hex}`**"));
+                }
+            } else if let Some(val) = entries.first().and_then(|e| e.value.as_deref()) {
+                md.push_str(&format!("\n\nValue: `{val}`"));
+            }
+            if entries.len() == 1 {
+                md.push_str(&format!("\n\nDefined in `{}`", entries[0].rel_path));
+            } else {
+                md.push_str("\n\n| Qualifier | Value | File |\n| :--- | :--- | :--- |");
+                for e in entries {
+                    let q = if e.qualifier.is_empty() { "default" } else { &e.qualifier };
+                    let v = e.value.as_deref().unwrap_or("");
+                    md.push_str(&format!("\n| `{q}` | `{v}` | `{}` |", e.rel_path));
+                }
+            }
+        }
+        ResourceType::String => {
+            if entries.len() == 1 {
+                if let Some(val) = entries[0].value.as_deref() {
+                    md.push_str(&format!("\n\n`{val}`"));
+                }
+                md.push_str(&format!("\n\nDefined in `{}`", entries[0].rel_path));
+            } else {
+                md.push_str("\n\n| Locale / Qualifier | Value |\n| :--- | :--- |");
+                for e in entries {
+                    let q = if e.qualifier.is_empty() { "default" } else { &e.qualifier };
+                    let v = e.value.as_deref().unwrap_or("").replace('|', "\\|");
+                    md.push_str(&format!("\n| `{q}` | {v} |"));
+                }
+            }
+        }
+        ResourceType::Dimen
+        | ResourceType::Bool
+        | ResourceType::Integer
+        | ResourceType::Style
+        | ResourceType::Array
+        | ResourceType::Plurals => {
+            if let Some(val) = entries.first().and_then(|e| e.value.as_deref()) {
+                md.push_str(&format!("\n\n`{val}`"));
+            }
+            if entries.len() == 1 {
+                md.push_str(&format!("\n\nDefined in `{}`", entries[0].rel_path));
+            } else {
+                md.push_str("\n\nVariants:");
+                for e in entries {
+                    let q = if e.qualifier.is_empty() { "default" } else { &e.qualifier };
+                    let v = e.value.as_deref().unwrap_or("");
+                    md.push_str(&format!("\n- `{q}`: `{v}` (`{}`)", e.rel_path));
+                }
+            }
+        }
+        _ => {
+            if entries.len() == 1 {
+                md.push_str(&format!("\n\nFile: `{}`", entries[0].rel_path));
+            } else {
+                md.push_str(&format!("\n\n{} variant(s):", entries.len()));
+                for e in entries {
+                    let q = if e.qualifier.is_empty() { "default" } else { &e.qualifier };
+                    md.push_str(&format!("\n- `{q}`: `{}`", e.rel_path));
+                }
+            }
+        }
+    }
+    md
 }
 
 /// Formats an [`OToolkitError`] with executable setup guidance without repeating the hint
@@ -2629,7 +3012,7 @@ impl Providers for AndroidOToolkit {
         let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
         let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
         if !is_gradle && !is_catalog {
-            return Vec::new();
+            return self.resource_definition(doc, at);
         }
 
         let catalogs = self.catalogs_for_document(doc);
@@ -2694,7 +3077,7 @@ impl Providers for AndroidOToolkit {
         let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
         let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
         if !is_gradle && !is_catalog {
-            return Vec::new();
+            return self.resource_completion(doc, at);
         }
 
         let catalogs = self.catalogs_for_document(doc);
@@ -3120,7 +3503,7 @@ impl HoverProvider for AndroidOToolkit {
         let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
         let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
         if !is_gradle && !is_catalog {
-            return None;
+            return self.resource_hover(doc, at);
         }
 
         let catalogs = self.catalogs_for_document(doc);
@@ -3289,7 +3672,7 @@ impl InlayHints for AndroidOToolkit {
         let is_gradle = version_catalog::is_gradle_build_file(&doc.path);
         let is_catalog = version_catalog::is_version_catalog_file(&doc.path);
         if !is_gradle && !is_catalog {
-            return Vec::new();
+            return self.resource_inlay_hints(doc, range);
         }
 
         let catalogs = self.catalogs_for_document(doc);
@@ -3628,6 +4011,23 @@ impl LanguageFeatures for AndroidOToolkit {
             }
         }
         lenses
+    }
+
+    fn colors(&mut self, doc: &Document) -> Vec<ColorInfo> {
+        let is_xml = android_resources::is_android_xml_file(&doc.path);
+        let is_code = android_resources::is_android_code_file(&doc.path);
+        if !is_xml && !is_code {
+            return Vec::new();
+        }
+        let index = self.resources_for_document(doc);
+        android_resources::extract_color_infos(&doc.path, &doc.text, index.as_ref())
+    }
+
+    fn color_presentations(&mut self, doc: &Document, color: ColorInfo) -> Vec<String> {
+        let Some(original) = android_resources::slice_text_range(&doc.text, color.range) else {
+            return Vec::new();
+        };
+        android_resources::format_color_presentations(original, &color)
     }
 }
 
@@ -4620,5 +5020,155 @@ okhttp = "com.squareup.okhttp3:okhttp:4.11.0"
             .expect("graceful degradation")
             .expect("some");
         assert!(msg.contains("0 update(s)"));
+    }
+
+    #[test]
+    fn android_resources_navigation_hover_inlay_completion_and_colors_work() {
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/shop"));
+        mock.add_file(
+            "app/src/main/res/values/strings.xml",
+            r#"<resources>
+    <string name="app_name">Shop Demo</string>
+</resources>
+"#,
+        );
+        mock.add_file(
+            "app/src/main/res/values-zh-rCN/strings.xml",
+            r#"<resources>
+    <string name="app_name">商店示例</string>
+</resources>
+"#,
+        );
+        mock.add_file(
+            "app/src/main/res/values/colors.xml",
+            r#"<resources>
+    <color name="purple_500">#FF6200EE</color>
+    <color name="brand_primary">@color/purple_500</color>
+</resources>
+"#,
+        );
+        mock.add_file(
+            "app/src/main/res/drawable/ic_logo.xml",
+            r#"<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"/>"#,
+        );
+        mock.add_file(
+            "app/src/main/res/layout/activity_main.xml",
+            r#"<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android">
+    <TextView android:id="@+id/tv_title" android:text="@string/app_name" android:textColor="@color/brand_primary" />
+</LinearLayout>
+"#,
+        );
+
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        let kt_text = "class MainActivity {\n    val t = R.string.app_name\n    val c = R.color.brand_primary\n    val i = R.id.tv_title\n    val d = R.drawable.ic_logo\n    val compose = Color(0xFF4C8BF5)\n}\n";
+        let kt_doc = Document {
+            path: "/work/shop/app/src/main/java/com/shop/MainActivity.kt".into(),
+            language: "kotlin".into(),
+            version: 1,
+            text: kt_text.into(),
+        };
+
+        // Definition on R.string.app_name returns both default and zh-rCN (default first)
+        let str_defs = plugin.definition(&kt_doc, Position::new(1, 20));
+        assert_eq!(str_defs.len(), 2);
+        assert!(str_defs[0].path.ends_with("values/strings.xml"));
+        assert!(str_defs[1].path.ends_with("values-zh-rCN/strings.xml"));
+
+        // Definition on R.id.tv_title jumps into layout/activity_main.xml line 1
+        let id_defs = plugin.definition(&kt_doc, Position::new(3, 18));
+        assert_eq!(id_defs.len(), 1);
+        assert!(id_defs[0].path.ends_with("layout/activity_main.xml"));
+        assert_eq!(id_defs[0].range.start.line, 1);
+
+        // Definition on R.drawable.ic_logo jumps to drawable/ic_logo.xml
+        let draw_defs = plugin.definition(&kt_doc, Position::new(4, 24));
+        assert_eq!(draw_defs.len(), 1);
+        assert!(draw_defs[0].path.ends_with("drawable/ic_logo.xml"));
+
+        // Hover on R.string.app_name shows multi-locale table
+        let str_hover = plugin
+            .hover(&kt_doc, Position::new(1, 20))
+            .expect("string hover");
+        assert!(str_hover.markdown.contains("Shop Demo"));
+        assert!(str_hover.markdown.contains("商店示例"));
+
+        // Hover on R.color.brand_primary shows alias chain & resolved hex
+        let color_hover = plugin
+            .hover(&kt_doc, Position::new(2, 20))
+            .expect("color hover");
+        assert!(color_hover.markdown.contains("#6200EE"));
+        assert!(color_hover.markdown.contains("@color/purple_500"));
+
+        // Inlay hints show string preview and resolved hex color
+        let hints = plugin.inlay_hints(
+            &kt_doc,
+            Range::new(Position::new(0, 0), Position::new(10, 0)),
+        );
+        assert!(hints.iter().any(|h| h.label.contains("\"Shop Demo\"")));
+        assert!(hints.iter().any(|h| h.label.contains("#6200EE")));
+
+        // Completion on R.string.app and XML @color/br
+        let kt_comp_doc = Document {
+            path: "/work/shop/app/src/main/java/com/shop/MainActivity.kt".into(),
+            language: "kotlin".into(),
+            version: 2,
+            text: "val x = R.string.app".into(),
+        };
+        let kt_items = plugin.completion(&kt_comp_doc, Position::new(0, 20), None);
+        assert!(kt_items.iter().any(|i| i.label == "app_name"));
+
+        let xml_comp_doc = Document {
+            path: "/work/shop/app/src/main/res/layout/activity_main.xml".into(),
+            language: "xml".into(),
+            version: 2,
+            text: r#"<View android:background="@color/br" />"#.into(),
+        };
+        let xml_items = plugin.completion(&xml_comp_doc, Position::new(0, 35), None);
+        assert!(xml_items.iter().any(|i| i.label == "brand_primary"));
+
+        // Gutter colors in Kotlin: R.color.brand_primary (read-only) + Color(0xFF4C8BF5) (editable)
+        let kt_colors = plugin.colors(&kt_doc);
+        assert_eq!(kt_colors.len(), 2);
+        let r_color = kt_colors
+            .iter()
+            .find(|c| c.range.start.line == 2)
+            .expect("R.color swatch");
+        assert!(plugin.color_presentations(&kt_doc, r_color.clone()).is_empty());
+
+        let compose_color = kt_colors
+            .iter()
+            .find(|c| c.range.start.line == 5)
+            .expect("Compose Color swatch");
+        let pres = plugin.color_presentations(&kt_doc, compose_color.clone());
+        assert_eq!(pres, vec!["0xFF4C8BF5"]);
+
+        // Gutter colors in colors.xml: #FF6200EE (editable) + @color/purple_500 (read-only)
+        let colors_xml_doc = Document {
+            path: "/work/shop/app/src/main/res/values/colors.xml".into(),
+            language: "xml".into(),
+            version: 1,
+            text: "<resources>\n    <color name=\"purple_500\">#FF6200EE</color>\n    <color name=\"brand_primary\">@color/purple_500</color>\n</resources>\n".into(),
+        };
+        let xml_colors = plugin.colors(&colors_xml_doc);
+        assert_eq!(xml_colors.len(), 2);
+        let hex_color = xml_colors
+            .iter()
+            .find(|c| c.range.start.line == 1)
+            .expect("hex swatch");
+        assert_eq!(
+            plugin.color_presentations(&colors_xml_doc, hex_color.clone()),
+            vec!["#FF6200EE"]
+        );
+        let alias_color = xml_colors
+            .iter()
+            .find(|c| c.range.start.line == 2)
+            .expect("alias swatch");
+        assert!(plugin.color_presentations(&colors_xml_doc, alias_color.clone()).is_empty());
     }
 }

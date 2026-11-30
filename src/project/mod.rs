@@ -1,3 +1,4 @@
+pub mod android_resources;
 pub mod gradle;
 pub mod manifest;
 pub mod scanner;
