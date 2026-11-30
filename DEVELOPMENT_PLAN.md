@@ -24,7 +24,7 @@
 | **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 4 / 4 | ✅ 已完成 | 80 单测 + `clippy` + `openidea-plugin build/check` 全绿（`548.9 KiB`）；真机/模拟器实测通过（Run 配置/ANSI 分级着色包名 Logcat/APK 安装） |
 | **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 5 / 5 | ✅ 已完成 | 零打包 `web/logcat/` + 堆栈跳转 + AVD 一键启动 + 30k 行压测与全量门禁全绿 |
 | **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 2 / 3 | ✅ 已完成（5.3 暂缓） | Step 5.1 & 5.2 已实测归档并发布 `v0.4.0`，Step 5.3 暂缓 |
-| **Phase 6 (M5)** | Android 高阶工具与上架（资源导航 / 文件浏览器 / APK 分析 / 打包） | 2 / 4 | 🚧 进行中 | Step 6.1 已归档，Step 6.2 已实现待实测，后续 6.3 → 6.4 |
+| **Phase 6 (M5)** | Android 高阶工具与上架（资源导航 / 文件浏览器 / APK 分析 / 打包） | 3 / 4 | 🚧 进行中 | Step 6.1–6.2 已归档，Step 6.3 已实现待实测，最后 6.4 打包发布 |
 
 ### 全量 Step 进度追踪表
 
@@ -61,8 +61,8 @@
 | **5.3** | M4 | `strings.xml` 多语言表格编辑 | FR-09 | ⏸ 暂缓 | `11-29-m4-strings-i18n-editor` | — | 2026-11-30 |
 | **6.1** | M5 | Android 资源导航与行内色块预览（`R.*` / `@res` + `colors.xml`） | FR-10 | ✅ 已完成 | `11-30-m5-android-resource-nav` | `d828baf` | 2026-11-30 |
 | **6.2** | M5 | Device File Explorer（设备 & Debug App 沙盒文件浏览器） | FR-11 | ✅ 已完成 | `11-30-m5-device-file-explorer` | `0c7be05` | 2026-11-30 |
-| **6.3** | M5 | APK Analyzer（`.apk` 体积分布与 Manifest 分析 Custom Editor） | FR-12 | 🚧 进行中 | `11-30-m5-apk-analyzer` | — | 2026-11-30 |
-| **6.4** | M5 | `v0.5.0` 签名打包（`.oiplugin`）与市场发布清单 | NFR-06 | ⬜ 未开始 | `11-30-m5-release-packaging` | — | 2026-11-30 |
+| **6.3** | M5 | APK Analyzer（`.apk` 体积分布与 Manifest 分析 Custom Editor） | FR-12 | ✅ 已完成 | `11-30-m5-apk-analyzer` | `ea18873` | 2026-11-30 |
+| **6.4** | M5 | `v0.5.0` 签名打包（`.oiplugin`）与市场发布清单 | NFR-06 | 🚧 进行中 | `11-30-m5-release-packaging` | — | 2026-11-30 |
 
 ---
 
