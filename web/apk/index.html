@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Android APK Analyzer</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="header">
+        <div class="header-left">
+          <div class="title-row">
+            <span class="title-icon">📦</span>
+            <h1 id="apk-title" class="title">Loading APK...</h1>
+            <div id="sig-badges" class="badges"></div>
+          </div>
+          <div id="apk-subtitle" class="subtitle"></div>
+        </div>
+        <div class="header-actions">
+          <button id="btn-install" class="btn primary" type="button">▶ Install on Device</button>
+          <button id="btn-reload" class="btn" type="button" title="Re-analyze APK">↻ Reload</button>
+        </div>
+      </header>
+
+      <div id="banner" class="banner hidden" role="status"></div>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab active" type="button" data-tab="overview">Overview</button>
+        <button class="tab" type="button" data-tab="files">Files (<span id="tab-files-count">0</span>)</button>
+        <button class="tab" type="button" data-tab="manifest">Manifest &amp; Permissions</button>
+        <button class="tab" type="button" data-tab="xml">Decoded XML</button>
+      </nav>
+
+      <main class="content">
+        <section id="panel-overview" class="panel active">
+          <div id="meta-cards" class="cards"></div>
+
+          <div class="section">
+            <h2 class="section-title">APK Size Breakdown</h2>
+            <div id="size-bar" class="size-bar"></div>
+            <div id="size-legend" class="legend"></div>
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th class="num">Files</th>
+                  <th class="num">APK Size</th>
+                  <th class="num">Raw Size</th>
+                  <th class="num">Share</th>
+                </tr>
+              </thead>
+              <tbody id="cat-tbody"></tbody>
+            </table>
+          </div>
+
+          <div id="abi-section" class="section hidden">
+            <h2 class="section-title">Native Libraries by ABI</h2>
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>ABI</th>
+                  <th class="num">.so Count</th>
+                  <th class="num">APK Size</th>
+                  <th class="num">Raw Size</th>
+                </tr>
+              </thead>
+              <tbody id="abi-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="section">
+            <h2 class="section-title">Largest Files</h2>
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Path</th>
+                  <th>Category</th>
+                  <th class="num">APK Size</th>
+                  <th class="num">Raw Size</th>
+                </tr>
+              </thead>
+              <tbody id="largest-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="panel-files" class="panel">
+          <div class="files-toolbar">
+            <input id="file-search" class="input" type="search" placeholder="Search path (e.g. classes.dex, .so, res/drawable)..." />
+            <select id="file-cat-filter" class="select">
+              <option value="all">All Categories</option>
+              <option value="dex">DEX Bytecode</option>
+              <option value="lib">Native Libs (lib/)</option>
+              <option value="res">Resources</option>
+              <option value="assets">Assets</option>
+              <option value="meta">META-INF</option>
+              <option value="other">Other</option>
+            </select>
+            <select id="file-sort" class="select">
+              <option value="compressed">Sort: APK Size ↓</option>
+              <option value="uncompressed">Sort: Raw Size ↓</option>
+              <option value="name">Sort: Path A–Z</option>
+            </select>
+          </div>
+          <div id="files-summary" class="files-summary"></div>
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Entry Path</th>
+                <th>Category</th>
+                <th class="num">APK Size</th>
+                <th class="num">Raw Size</th>
+              </tr>
+            </thead>
+            <tbody id="files-tbody"></tbody>
+          </table>
+        </section>
+
+        <section id="panel-manifest" class="panel">
+          <div id="manifest-error" class="banner warn hidden"></div>
+          <div class="section">
+            <h2 class="section-title">Permissions (<span id="perm-count">0</span>)</h2>
+            <ul id="perm-list" class="pill-list"></ul>
+          </div>
+          <div class="section">
+            <h2 class="section-title">Components</h2>
+            <div id="components-wrap"></div>
+          </div>
+        </section>
+
+        <section id="panel-xml" class="panel">
+          <div class="xml-toolbar">
+            <span class="xml-hint">Decoded from binary AndroidManifest.xml (AXML)</span>
+            <button id="btn-copy-xml" class="btn" type="button">Copy XML</button>
+          </div>
+          <pre id="xml-pre" class="xml-pre"></pre>
+        </section>
+      </main>
+    </div>
+
+    <script src="apk-parser.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

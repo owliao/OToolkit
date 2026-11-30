@@ -54,6 +54,8 @@ use crate::views::{
 
 /// Tool window view ID declared in `plugin.toml`.
 pub const VIEW_DEVICES: &str = "android.devices";
+/// Binary Custom Editor ID declared in `plugin.toml` for `*.apk` analysis.
+pub const VIEW_APK_ANALYZER: &str = "android.apk-analyzer";
 
 /// Resolved target application coordinates used by ADB Idea actions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3129,6 +3131,25 @@ impl Views for AndroidOToolkit {
             }
             return Ok(());
         }
+        if view == VIEW_APK_ANALYZER {
+            if let ViewEvent::Message(raw) = event
+                && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+                && val.get("type").and_then(|v| v.as_str()) == Some("installApk")
+            {
+                let (ok, message) = match self.cmd_install_apk(ctx, None) {
+                    Ok(msg) => (true, msg),
+                    Err(err) => (false, err.to_string()),
+                };
+                if let Ok(payload) = serde_json::to_string(&serde_json::json!({
+                    "type": "installResult",
+                    "ok": ok,
+                    "message": message,
+                })) {
+                    let _ = host::post_view_message(VIEW_APK_ANALYZER, &payload);
+                }
+            }
+            return Ok(());
+        }
         if view != VIEW_DEVICES {
             return Ok(());
         }
@@ -5609,6 +5630,58 @@ okhttp = "com.squareup.okhttp3:okhttp:4.11.0"
             r.args
                 .get(3)
                 .is_some_and(|c| c.contains("run-as com.owliao.demo rm -rf 'shared_prefs/prefs.xml'"))
+        }));
+    }
+
+    #[test]
+    fn apk_analyzer_webview_install_message_installs_open_apk() {
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/demo"));
+        mock.open_editor(
+            "/work/demo/app/build/outputs/apk/debug/app-debug.apk",
+            "binary",
+            "",
+            &[],
+        );
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\nemulator-5554 device model:Pixel_8\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            if args.get(2).map(String::as_str) == Some("install") {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "Performing Streamed Install\nSuccess\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "14\n".into(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        plugin
+            .handle(
+                VIEW_APK_ANALYZER,
+                ViewEvent::Message(r#"{"type":"installApk"}"#.into()),
+                &inv,
+            )
+            .expect("installApk message");
+        assert!(mock.process_runs().iter().any(|r| {
+            r.args.get(2).map(String::as_str) == Some("install")
+                && r.args.iter().any(|a| a.ends_with("app-debug.apk"))
         }));
     }
 }

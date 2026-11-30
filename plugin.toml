@@ -7,7 +7,7 @@ license = "MIT"
 categories = ["tools"]
 icon = "icon.svg"
 icon-dark = "icon-dark.svg"
-engines.openidea = "^1.4"
+engines.openidea = "^1.16"
 wasm = "dist/plugin.wasm"
 activation = [
   "on-command:*",
@@ -101,6 +101,15 @@ patterns = ["*.xml"]
 priority = "option"
 layout = "tab"
 web = "web/vector/index.html"
+
+[[contributes.customEditors]]
+id = "android.apk-analyzer"
+title = "Android APK Analyzer"
+patterns = ["*.apk"]
+priority = "default"
+layout = "tab"
+web = "web/apk/index.html"
+binary = true
 
 # ---------- Editor Providers (M4 Step 5.2 Version Catalog + M5 Step 6.1 Android Resources & Colors) ----------
 [[contributes.providers]]
