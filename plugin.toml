@@ -13,6 +13,7 @@ activation = [
   "on-command:*",
   "on-view:android.devices",
   "on-view:android.logcat",
+  "on-view:android.files",
   "on-event:run-exited",
   "on-event:file-opened",
   "on-event:file-saved",
@@ -77,6 +78,12 @@ id = "android.logcat"
 title = "Android Logcat"
 location = "bottom"
 web = "web/logcat/index.html"
+
+[[contributes.views]]
+id = "android.files"
+title = "Device Files"
+location = "right"
+web = "web/files/index.html"
 
 # ---------- Custom Editors (M4 Step 5.1) ----------
 [[contributes.customEditors]]
@@ -222,6 +229,11 @@ category = "Android"
 [[contributes.commands]]
 id = "device.screenshot"
 title = "Android: Take Screenshot"
+category = "Android"
+
+[[contributes.commands]]
+id = "device.files"
+title = "Android: Open Device File Explorer"
 category = "Android"
 
 [[contributes.commands]]

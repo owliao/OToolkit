@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod devices;
+pub mod files;
 
 pub use devices::{parse_adb_devices_l, parse_device_ip};
 

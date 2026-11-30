@@ -1,4 +1,5 @@
 pub mod device_tree;
+pub mod files_bridge;
 pub mod logcat_bridge;
 
 pub use device_tree::{
@@ -6,6 +7,9 @@ pub use device_tree::{
     DeviceActionKind, DeviceTreeSnapshot, ResolvedAppSummary, SECTION_APP, SECTION_DEVICES,
     SECTION_ENV_WARNING, SECTION_RECENT, TreeAction, app_action_key, device_action_key, device_key,
     parse_tree_key, recent_link_key, recent_wifi_key, render_device_tree,
+};
+pub use files_bridge::{
+    FilesHostToWebMsg, FilesWebToHostMsg, VIEW_FILES, parse_files_web_message, post_files_message,
 };
 pub use logcat_bridge::{
     HostToWebMsg, LogcatDeviceOption, LogcatPreset, VIEW_LOGCAT, WebToHostMsg, build_logcat_args,

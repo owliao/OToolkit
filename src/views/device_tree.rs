@@ -33,6 +33,7 @@ pub enum DeviceActionKind {
     LogcatAll,
     Shell,
     Screenshot,
+    Files,
     WifiSwitch,
     WifiDisconnect,
     FixStatus,
@@ -47,6 +48,7 @@ impl DeviceActionKind {
             Self::LogcatAll => "logcat_all",
             Self::Shell => "shell",
             Self::Screenshot => "screenshot",
+            Self::Files => "files",
             Self::WifiSwitch => "wifi_switch",
             Self::WifiDisconnect => "wifi_disconn",
             Self::FixStatus => "fix_status",
@@ -61,6 +63,7 @@ impl DeviceActionKind {
             "logcat_all" => Some(Self::LogcatAll),
             "shell" => Some(Self::Shell),
             "screenshot" => Some(Self::Screenshot),
+            "files" => Some(Self::Files),
             "wifi_switch" => Some(Self::WifiSwitch),
             "wifi_disconn" => Some(Self::WifiDisconnect),
             "fix_status" => Some(Self::FixStatus),
@@ -83,6 +86,7 @@ pub enum AppActionKind {
     Permissions,
     DeepLink,
     LayoutBounds,
+    SandboxFiles,
 }
 
 impl AppActionKind {
@@ -99,6 +103,7 @@ impl AppActionKind {
             Self::Permissions => "permissions",
             Self::DeepLink => "deeplink",
             Self::LayoutBounds => "layout_bounds",
+            Self::SandboxFiles => "sandbox_files",
         }
     }
 
@@ -115,6 +120,7 @@ impl AppActionKind {
             "permissions" => Some(Self::Permissions),
             "deeplink" => Some(Self::DeepLink),
             "layout_bounds" => Some(Self::LayoutBounds),
+            "sandbox_files" => Some(Self::SandboxFiles),
             _ => None,
         }
     }
@@ -457,6 +463,13 @@ fn push_device_subtree(
         )
         .parent(&key),
     );
+    items.push(
+        TreeItem::new(
+            &device_action_key(&dev.serial, DeviceActionKind::Files),
+            "📂 Browse Device Files",
+        )
+        .parent(&key),
+    );
 
     match dev.transport {
         DeviceTransport::Usb => {
@@ -541,6 +554,13 @@ fn push_app_subtree(items: &mut Vec<TreeItem>, app_summary: Option<&ResolvedAppS
         TreeItem::new(
             &app_action_key(AppActionKind::LayoutBounds),
             "📐 Toggle Layout Bounds",
+        )
+        .parent(SECTION_APP),
+    );
+    items.push(
+        TreeItem::new(
+            &app_action_key(AppActionKind::SandboxFiles),
+            "📂 Browse App Sandbox (run-as)",
         )
         .parent(SECTION_APP),
     );

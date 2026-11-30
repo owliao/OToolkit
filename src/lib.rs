@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::adb::actions;
 use crate::adb::devices;
+use crate::adb::files::{self as adb_files, BrowseMode};
 use crate::error::{OToolkitError, RecoveryAction, sdk_path_hint};
 use crate::models::{
     AndroidModule, AndroidProject, AppTargetOverride, BuildVariant, Device, DeviceState,
@@ -45,9 +46,10 @@ use crate::validation::{
 };
 use crate::views::{
     AppActionKind, BTN_LOGCAT, BTN_QUICK_MENU, BTN_REFRESH, BTN_WIFI, DeviceActionKind,
-    DeviceTreeSnapshot, HostToWebMsg, LogcatDeviceOption, LogcatPreset, ResolvedAppSummary,
-    SECTION_APP, SECTION_DEVICES, SECTION_RECENT, TreeAction, VIEW_LOGCAT, WebToHostMsg,
-    device_key, logcat_bridge, parse_tree_key, render_device_tree,
+    DeviceTreeSnapshot, FilesHostToWebMsg, FilesWebToHostMsg, HostToWebMsg, LogcatDeviceOption,
+    LogcatPreset, ResolvedAppSummary, SECTION_APP, SECTION_DEVICES, SECTION_RECENT, TreeAction,
+    VIEW_FILES, VIEW_LOGCAT, WebToHostMsg, device_key, files_bridge, logcat_bridge, parse_tree_key,
+    render_device_tree,
 };
 
 /// Tool window view ID declared in `plugin.toml`.
@@ -110,6 +112,9 @@ pub struct AndroidOToolkit {
     recent_gradle_files: HashSet<String>,
     // Cached Android resource index (`res/values*`, `res/layout*`, `res/drawable*`, etc.) by generation.
     resource_cache: Option<ResourceWorkspaceIndex>,
+    // Current Device File Explorer (`android.files`) browsing mode & path.
+    files_mode: BrowseMode,
+    files_path: String,
 }
 
 impl Default for AndroidOToolkit {
@@ -136,6 +141,8 @@ impl Default for AndroidOToolkit {
             auto_checked_catalog_gen: None,
             recent_gradle_files: HashSet::new(),
             resource_cache: None,
+            files_mode: BrowseMode::Device,
+            files_path: "/sdcard".into(),
         }
     }
 }
@@ -1510,6 +1517,261 @@ impl AndroidOToolkit {
         Ok(msg)
     }
 
+    fn push_files_state(&mut self, ctx: Option<&Invocation>, status_message: Option<String>) {
+        self.ensure_loaded(ctx);
+        let online_devices: Vec<&Device> = self
+            .cached_devices
+            .iter()
+            .filter(|d| d.state.is_online())
+            .collect();
+        let active_device = self
+            .state
+            .active_device_serial
+            .as_deref()
+            .and_then(|s| online_devices.iter().find(|d| d.serial == s).copied())
+            .or_else(|| online_devices.first().copied())
+            .cloned();
+        let target_app = self.resolve_target_app();
+        let devices: Vec<LogcatDeviceOption> = self
+            .cached_devices
+            .iter()
+            .map(LogcatDeviceOption::from_device)
+            .collect();
+
+        let (entries, error) = match active_device.as_ref() {
+            Some(dev) => match adb_files::list_directory(&dev.serial, &self.files_mode, &self.files_path) {
+                Ok((norm_path, list)) => {
+                    self.files_path = norm_path;
+                    (list, None)
+                }
+                Err(err) => (Vec::new(), Some(err.to_string())),
+            },
+            None => (
+                Vec::new(),
+                Some("No online Android device connected. Connect a device and click Refresh.".into()),
+            ),
+        };
+
+        let msg = FilesHostToWebMsg::State {
+            serial: active_device.map(|d| d.serial),
+            package_name: target_app.map(|t| t.application_id),
+            devices,
+            mode: self.files_mode.clone(),
+            path: self.files_path.clone(),
+            entries,
+            error,
+            status_message,
+        };
+        let _ = files_bridge::post_files_message(&msg);
+    }
+
+    fn cmd_open_device_files(
+        &mut self,
+        explicit_serial: Option<&str>,
+        sandbox: bool,
+        ctx: Option<&Invocation>,
+    ) -> Result<String, Error> {
+        self.ensure_loaded(ctx);
+        if !self.devices_loaded || self.cached_devices.is_empty() {
+            let _ = self.refresh_devices_inner(ctx);
+        }
+        if let Some(serial) = explicit_serial
+            && validate_serial(serial).is_ok()
+        {
+            self.set_active_device(serial);
+        }
+
+        if sandbox {
+            if let Some(app) = self.resolve_target_app() {
+                self.files_mode = BrowseMode::Sandbox {
+                    package: app.application_id,
+                };
+                self.files_path = ".".into();
+            } else {
+                host::notify(
+                    NotificationLevel::Warning,
+                    "Android OToolkit: Device Files",
+                    "No Android package detected. Configure target package first to browse App Sandbox.",
+                );
+            }
+        } else {
+            self.files_mode = BrowseMode::Device;
+            if !self.files_path.starts_with('/') {
+                self.files_path = "/sdcard".into();
+            }
+        }
+
+        let _ = host::reveal_view(VIEW_FILES);
+        self.push_files_state(ctx, None);
+        let msg = "Opened Android Device Files".to_owned();
+        self.last_status = msg.clone();
+        host::refresh_view(VIEW_DEVICES);
+        Ok(msg)
+    }
+
+    fn handle_files_web_message(&mut self, raw: &str, ctx: &Invocation) -> Result<(), Error> {
+        let Ok(msg) = files_bridge::parse_files_web_message(raw) else {
+            return Ok(());
+        };
+        self.ensure_loaded(Some(ctx));
+
+        match msg {
+            FilesWebToHostMsg::Ready => {
+                if !self.devices_loaded || self.cached_devices.is_empty() {
+                    let _ = self.refresh_devices_inner(Some(ctx));
+                }
+                self.push_files_state(Some(ctx), None);
+            }
+            FilesWebToHostMsg::Refresh => {
+                let _ = self.refresh_devices_inner(Some(ctx));
+                self.push_files_state(Some(ctx), Some("Refreshed".into()));
+            }
+            FilesWebToHostMsg::SwitchDevice { serial } => {
+                if validate_serial(&serial).is_ok() {
+                    self.set_active_device(&serial);
+                    self.push_files_state(Some(ctx), Some(format!("Switched to {serial}")));
+                } else {
+                    let _ = files_bridge::post_files_message(&FilesHostToWebMsg::Notice {
+                        level: "error".into(),
+                        message: format!("Invalid device serial: {serial}"),
+                    });
+                }
+            }
+            FilesWebToHostMsg::Navigate { mode, path } => {
+                self.files_mode = mode;
+                self.files_path = path;
+                self.push_files_state(Some(ctx), None);
+            }
+            FilesWebToHostMsg::OpenFile { path } => {
+                let Ok(dev) = self.resolve_active_device(Some(ctx)) else {
+                    let _ = files_bridge::post_files_message(&FilesHostToWebMsg::Notice {
+                        level: "error".into(),
+                        message: "No online Android device available.".into(),
+                    });
+                    return Ok(());
+                };
+                match adb_files::pull_and_open(&dev.serial, &self.files_mode, &path) {
+                    Ok(msg) => {
+                        let _ = files_bridge::post_files_message(&FilesHostToWebMsg::Notice {
+                            level: "info".into(),
+                            message: msg,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = files_bridge::post_files_message(&FilesHostToWebMsg::Notice {
+                            level: "error".into(),
+                            message: err.to_string(),
+                        });
+                    }
+                }
+            }
+            FilesWebToHostMsg::DownloadFile { path, name } => {
+                let Ok(dev) = self.resolve_active_device(Some(ctx)) else {
+                    return Ok(());
+                };
+                let picked = host::pick_file(
+                    "Save Device File As",
+                    &FileDialog {
+                        save: true,
+                        name: Some(name),
+                        filters: Vec::new(),
+                    },
+                )?;
+                let Some(local_dest) = picked else {
+                    return Ok(());
+                };
+                match adb_files::download_to_local(&dev.serial, &self.files_mode, &path, &local_dest) {
+                    Ok(msg) => {
+                        let _ = files_bridge::post_files_message(&FilesHostToWebMsg::Notice {
+                            level: "info".into(),
+                            message: msg,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = files_bridge::post_files_message(&FilesHostToWebMsg::Notice {
+                            level: "error".into(),
+                            message: err.to_string(),
+                        });
+                    }
+                }
+            }
+            FilesWebToHostMsg::UploadFile => {
+                let Ok(dev) = self.resolve_active_device(Some(ctx)) else {
+                    return Ok(());
+                };
+                let picked = host::pick_file(
+                    "Select Local File to Upload to Device",
+                    &FileDialog {
+                        save: false,
+                        name: None,
+                        filters: Vec::new(),
+                    },
+                )?;
+                let Some(local_src) = picked else {
+                    return Ok(());
+                };
+                match adb_files::upload_local_file(
+                    &dev.serial,
+                    &self.files_mode,
+                    &local_src,
+                    &self.files_path,
+                ) {
+                    Ok(msg) => self.push_files_state(Some(ctx), Some(msg)),
+                    Err(err) => {
+                        let _ = files_bridge::post_files_message(&FilesHostToWebMsg::Notice {
+                            level: "error".into(),
+                            message: err.to_string(),
+                        });
+                    }
+                }
+            }
+            FilesWebToHostMsg::CreateFolder => {
+                let Ok(dev) = self.resolve_active_device(Some(ctx)) else {
+                    return Ok(());
+                };
+                let Some(name) = host::input("New Folder Name", Some("folder"))? else {
+                    return Ok(());
+                };
+                match adb_files::create_directory(
+                    &dev.serial,
+                    &self.files_mode,
+                    &self.files_path,
+                    &name,
+                ) {
+                    Ok(msg) => self.push_files_state(Some(ctx), Some(msg)),
+                    Err(err) => {
+                        let _ = files_bridge::post_files_message(&FilesHostToWebMsg::Notice {
+                            level: "error".into(),
+                            message: err.to_string(),
+                        });
+                    }
+                }
+            }
+            FilesWebToHostMsg::DeleteEntry { path, name } => {
+                let Ok(dev) = self.resolve_active_device(Some(ctx)) else {
+                    return Ok(());
+                };
+                let confirmed = host::confirm(
+                    "Delete on Android Device?",
+                    &format!("Permanently delete '{name}' ({path}) on device {}?", dev.serial),
+                )?;
+                if !confirmed {
+                    return Ok(());
+                }
+                match adb_files::delete_entry(&dev.serial, &self.files_mode, &path) {
+                    Ok(msg) => self.push_files_state(Some(ctx), Some(msg)),
+                    Err(err) => {
+                        let _ = files_bridge::post_files_message(&FilesHostToWebMsg::Notice {
+                            level: "error".into(),
+                            message: err.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn handle_env_warning_click(&mut self, ctx: Option<&Invocation>) -> Result<(), Error> {
         let body = match &self.env_error {
             Some(err) => format_error_with_hint(err, "adb"),
@@ -1553,6 +1815,7 @@ impl AndroidOToolkit {
             "device.logcat" => self.cmd_open_logcat_default(Some(ctx)),
             "device.shell" => self.cmd_open_shell(None, Some(ctx)),
             "device.screenshot" => self.cmd_take_screenshot(None, Some(ctx)),
+            "device.files" => self.cmd_open_device_files(None, false, Some(ctx)),
             "vector.svg-to-xml" => self.cmd_svg_to_vector_xml(ctx, arg),
             "vector.xml-to-svg" => self.cmd_vector_xml_to_svg(ctx, arg),
             "catalog.check-updates" => self.cmd_check_catalog_updates(ctx, arg),
@@ -2860,6 +3123,12 @@ impl Views for AndroidOToolkit {
             }
             return Ok(());
         }
+        if view == VIEW_FILES {
+            if let ViewEvent::Message(raw) = event {
+                self.handle_files_web_message(&raw, ctx)?;
+            }
+            return Ok(());
+        }
         if view != VIEW_DEVICES {
             return Ok(());
         }
@@ -2936,6 +3205,9 @@ impl Views for AndroidOToolkit {
                         DeviceActionKind::Screenshot => {
                             let _ = self.cmd_take_screenshot(Some(&serial), Some(ctx))?;
                         }
+                        DeviceActionKind::Files => {
+                            let _ = self.cmd_open_device_files(Some(&serial), false, Some(ctx))?;
+                        }
                         DeviceActionKind::WifiSwitch => {
                             let _ = self.cmd_wifi_connect_usb(Some(&serial), Some(ctx))?;
                         }
@@ -2988,6 +3260,9 @@ impl Views for AndroidOToolkit {
                         }
                         AppActionKind::LayoutBounds => {
                             let _ = self.cmd_toggle_layout_bounds(Some(ctx))?;
+                        }
+                        AppActionKind::SandboxFiles => {
+                            let _ = self.cmd_open_device_files(None, true, Some(ctx))?;
                         }
                     },
                     TreeAction::RecentWifi(idx) => {
@@ -5170,5 +5445,170 @@ okhttp = "com.squareup.okhttp3:okhttp:4.11.0"
             .find(|c| c.range.start.line == 2)
             .expect("alias swatch");
         assert!(plugin.color_presentations(&colors_xml_doc, alias_color.clone()).is_empty());
+    }
+
+    #[test]
+    fn device_file_explorer_browses_standard_and_sandbox_and_runs_file_ops() {
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/demo"));
+        mock.add_file("settings.gradle.kts", "include(\":app\")\n");
+        mock.add_file(
+            "app/build.gradle.kts",
+            "plugins { id(\"com.android.application\") }\nandroid { applicationId = \"com.owliao.demo\" }\n",
+        );
+
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\nemulator-5554 device model:Pixel_8\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            if args.get(2).map(String::as_str) == Some("shell") {
+                let cmd = args.get(3).map(String::as_str).unwrap_or("");
+                if cmd.starts_with("getprop") {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "14\n".into(),
+                        stderr: String::new(),
+                    });
+                }
+                if cmd.starts_with("ls -la") {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "total 8\ndrwxrwx--- 2 root sdcard_rw 4096 2026-11-30 12:00 Download\n-rw-rw---- 1 root sdcard_rw 256 2026-11-30 12:01 notes.txt\n".into(),
+                        stderr: String::new(),
+                    });
+                }
+                if cmd.starts_with("run-as com.owliao.demo ls -la") {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "total 4\n-rw-rw---- 1 u0_a1 u0_a1 120 2026-11-30 12:02 prefs.xml\n"
+                            .into(),
+                        stderr: String::new(),
+                    });
+                }
+                if cmd.starts_with("run-as com.owliao.demo cat") {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "<map><string name=\"k\">v</string></map>".into(),
+                        stderr: String::new(),
+                    });
+                }
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        // 1. Open Device File Explorer via command
+        let opened = plugin
+            .run_command("device.files", &inv, None)
+            .expect("device.files")
+            .expect("some");
+        assert!(opened.contains("Device Files"));
+
+        // 2. WebView Ready triggers listing of /sdcard
+        plugin
+            .handle(VIEW_FILES, ViewEvent::Message(r#"{"type":"ready"}"#.into()), &inv)
+            .expect("ready");
+        assert!(mock.process_runs().iter().any(|r| {
+            r.args
+                .get(3)
+                .is_some_and(|c| c.contains("ls -la '/sdcard'/"))
+        }));
+
+        // 3. Navigate to App Sandbox (`run-as`) & open XML file
+        plugin
+            .handle(
+                VIEW_FILES,
+                ViewEvent::Message(
+                    r#"{"type":"navigate","mode":{"kind":"sandbox","package":"com.owliao.demo"},"path":"shared_prefs"}"#
+                        .into(),
+                ),
+                &inv,
+            )
+            .expect("navigate sandbox");
+        plugin
+            .handle(
+                VIEW_FILES,
+                ViewEvent::Message(r#"{"type":"openFile","path":"shared_prefs/prefs.xml"}"#.into()),
+                &inv,
+            )
+            .expect("open sandbox xml");
+        assert!(mock.process_runs().iter().any(|r| {
+            r.args
+                .get(3)
+                .is_some_and(|c| c.contains("run-as com.owliao.demo cat 'shared_prefs/prefs.xml'"))
+        }));
+
+        // 4. Upload to sandbox pushes to /data/local/tmp relay, copies via run-as, and cleans up relay
+        mock.answer_next_prompt(Some(&["/tmp/local_upload.json"]));
+        plugin
+            .handle(
+                VIEW_FILES,
+                ViewEvent::Message(r#"{"type":"uploadFile"}"#.into()),
+                &inv,
+            )
+            .expect("upload sandbox");
+        let runs = mock.process_runs();
+        assert!(runs.iter().any(|r| r.args.get(2).map(String::as_str) == Some("push")));
+        assert!(runs.iter().any(|r| {
+            r.args
+                .get(3)
+                .is_some_and(|c| c.contains("run-as com.owliao.demo cp"))
+        }));
+        assert!(runs.iter().any(|r| {
+            r.args
+                .get(3)
+                .is_some_and(|c| c.starts_with("rm -f '/data/local/tmp/oi_push_"))
+        }));
+
+        // 5. Create folder & confirm-gated Delete inside sandbox
+        mock.answer_next_prompt(Some(&["exports"]));
+        plugin
+            .handle(
+                VIEW_FILES,
+                ViewEvent::Message(r#"{"type":"createFolder"}"#.into()),
+                &inv,
+            )
+            .expect("mkdir");
+        assert!(mock.process_runs().iter().any(|r| {
+            r.args
+                .get(3)
+                .is_some_and(|c| c.contains("run-as com.owliao.demo mkdir -p 'shared_prefs/exports'"))
+        }));
+
+        mock.answer_next_prompt(Some(&["yes"]));
+        plugin
+            .handle(
+                VIEW_FILES,
+                ViewEvent::Message(
+                    r#"{"type":"deleteEntry","path":"shared_prefs/prefs.xml","name":"prefs.xml"}"#
+                        .into(),
+                ),
+                &inv,
+            )
+            .expect("delete");
+        assert!(mock.process_runs().iter().any(|r| {
+            r.args
+                .get(3)
+                .is_some_and(|c| c.contains("run-as com.owliao.demo rm -rf 'shared_prefs/prefs.xml'"))
+        }));
     }
 }

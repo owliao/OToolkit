@@ -380,3 +380,155 @@ pub fn validate_source_file_name(raw: &str) -> Result<&str, OToolkitError> {
     }
     Ok(trimmed)
 }
+
+/// Validates and normalizes an absolute Android device path (e.g. `/sdcard/Download`).
+///
+/// Rejects empty values, non-absolute paths, control characters, backslashes, and `..` segments.
+pub fn validate_device_path(raw: &str) -> Result<String, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 || !trimmed.starts_with('/') {
+        return Err(OToolkitError::InvalidInput {
+            field: "device_path",
+            reason: "expected an absolute Android device path starting with '/'".into(),
+        });
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) || trimmed.contains('\\') {
+        return Err(OToolkitError::InvalidInput {
+            field: "device_path",
+            reason: "control characters and backslashes are not allowed".into(),
+        });
+    }
+
+    let mut segments: Vec<&str> = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(OToolkitError::InvalidInput {
+                field: "device_path",
+                reason: "path traversal ('..') is not allowed".into(),
+            });
+        }
+        segments.push(seg);
+    }
+
+    if segments.is_empty() {
+        Ok("/".to_owned())
+    } else {
+        Ok(format!("/{}", segments.join("/")))
+    }
+}
+
+/// Validates and normalizes a relative path inside a Debug App's `run-as <pkg>` sandbox
+/// (e.g. `.`, `shared_prefs`, `shared_prefs/prefs.xml`).
+pub fn validate_sandbox_rel_path(raw: &str) -> Result<String, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == "./" {
+        return Ok(".".to_owned());
+    }
+    if trimmed.len() > 2048 || trimmed.starts_with('/') || trimmed.contains('\\') {
+        return Err(OToolkitError::InvalidInput {
+            field: "sandbox_path",
+            reason: "expected a relative path inside the app sandbox".into(),
+        });
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        return Err(OToolkitError::InvalidInput {
+            field: "sandbox_path",
+            reason: "control characters are not allowed".into(),
+        });
+    }
+
+    let mut segments: Vec<&str> = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(OToolkitError::InvalidInput {
+                field: "sandbox_path",
+                reason: "path traversal ('..') is not allowed".into(),
+            });
+        }
+        segments.push(seg);
+    }
+
+    if segments.is_empty() {
+        Ok(".".to_owned())
+    } else {
+        Ok(segments.join("/"))
+    }
+}
+
+/// Validates a single remote file or directory basename (no path separators, `.`/`..`, or control chars).
+pub fn validate_remote_entry_name(raw: &str) -> Result<&str, OToolkitError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_IDENTIFIER_LEN
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.bytes().any(|b| b < 0x20 || b == 0x7F)
+    {
+        return Err(OToolkitError::InvalidInput {
+            field: "entry_name",
+            reason: "invalid file or folder name".into(),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Rejects destructive deletion of protected Android root directories or the app sandbox root.
+pub fn assert_safe_delete_target(is_sandbox: bool, normalized_path: &str) -> Result<(), OToolkitError> {
+    if is_sandbox {
+        if normalized_path.is_empty() || normalized_path == "." || normalized_path == "/" {
+            return Err(OToolkitError::InvalidInput {
+                field: "delete_target",
+                reason: "refusing to delete the app sandbox root directory".into(),
+            });
+        }
+        return Ok(());
+    }
+
+    const PROTECTED: &[&str] = &[
+        "/",
+        "/data",
+        "/data/data",
+        "/data/local",
+        "/data/local/tmp",
+        "/system",
+        "/vendor",
+        "/sdcard",
+        "/storage",
+        "/storage/emulated",
+        "/storage/emulated/0",
+    ];
+    if PROTECTED.contains(&normalized_path) {
+        return Err(OToolkitError::InvalidInput {
+            field: "delete_target",
+            reason: format!("refusing to delete protected device directory '{normalized_path}'"),
+        });
+    }
+    Ok(())
+}
+
+/// Produces a filesystem-safe local basename for caching pulled device files inside `plugin_dir()`.
+pub fn sanitize_local_cache_filename(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let mut out = String::with_capacity(base.len());
+    for ch in base.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('.');
+    if trimmed.is_empty() {
+        "device_file.bin".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}

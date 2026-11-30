@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Android Device Files</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="toolbar">
+        <div class="toolbar-row">
+          <select id="device-select" class="select" aria-label="Target Device"></select>
+          <div class="btn-group">
+            <button id="btn-refresh" class="icon-btn" type="button" title="Refresh directory">↻</button>
+            <button id="btn-upload" class="icon-btn" type="button" title="Upload file here">⬆</button>
+            <button id="btn-mkdir" class="icon-btn" type="button" title="New folder">＋📁</button>
+          </div>
+        </div>
+        <div class="chips" id="quick-chips">
+          <button class="chip" type="button" data-jump="sandbox" id="chip-sandbox">App Sandbox</button>
+          <button class="chip" type="button" data-jump="/sdcard">/sdcard</button>
+          <button class="chip" type="button" data-jump="/sdcard/Download">Download</button>
+          <button class="chip" type="button" data-jump="/data/local/tmp">/data/local/tmp</button>
+        </div>
+        <div class="path-row">
+          <nav id="breadcrumbs" class="breadcrumbs" aria-label="Current path"></nav>
+        </div>
+        <div class="filter-row">
+          <input id="filter-input" class="input" type="search" placeholder="Filter current folder..." />
+        </div>
+      </header>
+
+      <div id="banner" class="banner hidden" role="status"></div>
+
+      <main class="list-wrap">
+        <div id="empty-state" class="empty-state hidden"></div>
+        <ul id="file-list" class="file-list" role="list"></ul>
+      </main>
+
+      <footer class="statusbar">
+        <span id="stat-count">0 items</span>
+        <span id="stat-msg" class="stat-msg"></span>
+      </footer>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>
