@@ -23,7 +23,7 @@
 | **Phase 2 (M1)** | 宿主适配、设备中心与 MVP 上架（`v0.1.0`） | 6 / 6 | ✅ 已完成 | 68 单测（含 `MockHost`）+ `clippy` + `openidea-plugin build/check` 全绿（`458.3 KiB`）；待手工真机回归 & `pack` 上架 |
 | **Phase 3 (M2)** | 轻量 Gradle Run + 原生 Logcat（`v0.2.0`） | 4 / 4 | ✅ 已完成 | 80 单测 + `clippy` + `openidea-plugin build/check` 全绿（`548.9 KiB`）；真机/模拟器实测通过（Run 配置/ANSI 分级着色包名 Logcat/APK 安装） |
 | **Phase 4 (M3)** | 专业 WebView Logcat + AVD 启动（`v0.3.0`） | 5 / 5 | ✅ 已完成 | 零打包 `web/logcat/` + 堆栈跳转 + AVD 一键启动 + 30k 行压测与全量门禁全绿 |
-| **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 1 / 3 | 🚧 进行中 | Step 5.1 VectorDrawable 预览 & SVG 互转已完成待实测 |
+| **Phase 5 (M4)** | 生态拓展（VectorDrawable / Catalog / strings） | 2 / 3 | 🚧 进行中 | Step 5.1 & 5.2 已实测归档，进入 5.3 规划 |
 
 ### 全量 Step 进度追踪表
 
@@ -55,9 +55,9 @@
 | **4.3** | M3 | WASM ↔ WebView 协议桥接与 Kotlin/Java 堆栈跳转源码 | FR-07 / NFR-03 | ✅ 已完成 | `11-28-m3-webview-logcat-and-emulator` | — | 2026-11-28 |
 | **4.4** | M3 | AVD 模拟器列表与一键托管启动 | FR-08 / NFR-02 | ✅ 已完成 | `11-28-m3-webview-logcat-and-emulator` | — | 2026-11-28 |
 | **4.5** | M3 | 高频压测 30s 无掉帧验收与 `v0.3.0` 发布 | FR-07 / FR-08 | ✅ 已完成 | `11-28-m3-webview-logcat-and-emulator` | — | 2026-11-28 |
-| **5.1** | M4 | `VectorDrawable` XML 实时预览 & SVG 互转 | FR-09 | ✅ 已完成 | `11-29-m4-vectordrawable-preview` | — | 2026-11-29 |
-| **5.2** | M4 | `libs.versions.toml`（Version Catalog）跳转与提示 | FR-09 | ⏸ 暂缓 | — | — | — |
-| **5.3** | M4 | `strings.xml` 多语言表格编辑 | FR-09 | ⏸ 暂缓 | — | — | — |
+| **5.1** | M4 | `VectorDrawable` XML 实时预览 & SVG 互转 | FR-09 | ✅ 已完成 | `11-29-m4-vectordrawable-preview` | `74be03d` | 2026-11-29 |
+| **5.2** | M4 | `libs.versions.toml`（Version Catalog）跳转、补全与一键升级 | FR-09 | ✅ 已完成 | `11-29-m4-version-catalog` | `23160a3` | 2026-11-30 |
+| **5.3** | M4 | `strings.xml` 多语言表格编辑 | FR-09 | 🚧 进行中 | `11-29-m4-strings-i18n-editor` | — | 2026-11-30 |
 
 ---
 
@@ -258,7 +258,7 @@ flowchart LR
 ### Phase 5：M4 生态拓展（按社区反馈按需排期）
 
 - [x] **Step 5.1｜`VectorDrawable` XML Custom Editor 实时预览 & SVG 互转**（FR-09）
-- [ ] **Step 5.2｜`libs.versions.toml`（Gradle Version Catalog）跳转与版本提示**（FR-09）
+- [x] **Step 5.2｜`libs.versions.toml`（Gradle Version Catalog）跳转与版本提示**（FR-09）
 - [ ] **Step 5.3｜`strings.xml` 多语言表格编辑**（FR-09）
 
 ---

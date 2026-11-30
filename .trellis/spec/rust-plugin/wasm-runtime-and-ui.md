@@ -77,3 +77,16 @@ WASM 同步调用默认有 **5s 超时限制**，所有外部命令必须按耗�
 - 通过 `host::open_terminal(format!("Scrcpy · {model}"), "scrcpy", &args)` 启动，支持多设备多独立标签页。
 - 固定传入 `-s <serial>` 与 `--window-title "Android OToolkit · <model>"`，按 `ScrcpyOptions` 条件附加 `-m`（仅 `max_size > 0`）、`-b`（非空）、`--stay-awake`、`--turn-screen-off`、`--always-on-top`。
 - 启动前检查 `optional:process:scrcpy` 可用性，不可用时提示安装指引而非直接报错崩溃。
+
+---
+
+## 7. Editor Providers 与可选网络隔离规范（M4 Step 5.2 实测确认，API 1.18）
+
+- **50ms 编辑路径预算**：`Providers`（`definition`/`completion`/`code-actions`）、`HoverProvider`、`InlayHints`、`LanguageFeatures`（`code-lenses`）处于编辑器热路径（软限 ~50ms、硬限 500ms），必须遵守：
+  1. 入口第一时间按文件名快速短路（非 `*.gradle(.kts)` / `*.versions.toml` 在 `< 0.1ms` 内返回空）。
+  2. 通过 `host::project_of(&doc.path)` 获取项目句柄，并以 `(project_root, project.generation())` 缓存静态解析结果，避免每次击键重扫磁盘；编辑 `*.versions.toml` 本身时以 `doc.text` 覆盖内存条目以支持未保存内容即时导航。
+  3. **严禁在编辑路径内调用 `host::fetch` 或外部进程**；远端 Maven 元数据查询仅允许在命令（`catalog.check-updates`）或事件回调（`Event::FileOpened` / `Event::FileSaved`，按 `(project_root, generation)` 去重）中包裹 `host::begin_task` 执行，并将结果写入 `host::storage` 供 `Hover` / `InlayHints` / `CodeLens` / `CodeAction` 只读消费。
+- **可选网络与事件最小权限**：远端版本检查仅声明三个精确可选域名 `optional:net:dl.google.com`、`optional:net:repo1.maven.org`、`optional:net:plugins.gradle.org`，自动检测使用 `optional:events`，一键原地更新使用 `optional:editor.read`/`editor.write`/`project.write`；拒权或离线时优雅降级，不影响任何本地跳转/提示/补全功能。
+- **CodeMirror 多段点号补全对齐（OpenIDEA v0.1.55 `src/editor/lsp/completion.ts` 实测）**：`serverTokenStart` 校验 `TOKEN.test(slice)` 会拒绝 `.`，因此在 `libs.androidx.c` 等多段路径补全中，`CompletionItem.replace` 必须从最后一个 `.` 之后开始且 `label`/`insert_text` 仅填剩余后缀（如 `core.ktx`），避免前端截断替换导致重复前缀。
+- **Hover 浮窗内置一键 Quick Fix（OpenIDEA v0.1.55 `src/editor/lsp/hover.ts:150` 实测）**：宿主仅在 `d.severity !== "hint"` 时调用 `offerQuickFix`；因此可升级依赖的诊断必须发布为 **`Severity::Info`** 并搭配 `preferred: true` + `kind: Some("quickfix")` 的 `CodeAction`，OpenIDEA 悬停浮窗便会自动渲染可点击的一键更新按钮。
+- **热更新 Gotcha（OpenIDEA v0.1.55 实测）**：`Disable → Enable` 仅重启内存中的旧 Manifest，**不会重读 `plugin.toml`**（也不会加载新增的 `providers`/`menus`/`commands`）；修改 `plugin.toml` 后必须点插件卡片上的 **Reload**（调用 `PluginHost::reload()` 卸载并从磁盘重新解析 `plugin.toml` + `plugin.wasm`），而修改 `web/` 静态资源后可再补一次 Disable → Enable 清 WebKit 缓存。

@@ -276,3 +276,25 @@ Implemented hybrid dual-mount VectorDrawable WebView Custom Editor (split previe
 ### Next Steps
 
 - Plan and implement Phase 5 (M4 Step 5.2): libs.versions.toml Version Catalog navigation, hover, inlay hints, and completion
+
+
+## Session 8: Step 5.2: Gradle Version Catalog Navigation, Completion & 1-Click Update
+<!-- trellis-session: v=2 fp=455730c98129fa68 -->
+
+**Date**: 2026-11-30
+**Task**: Step 5.2: Gradle Version Catalog Navigation, Completion & 1-Click Update
+**Branch**: `main`
+
+### Summary
+
+Completed and live-verified M4 Step 5.2: static line-tracking TOML parser, Gradle DSL & multi-dot segment-aligned completion, definition/hover/inlay-hints, silent background update checks on file open/save, clickable CodeLens + Severity::Info hover Quick Fix 1-click version upgrades, and 100/100 passing tests.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `23160a3` | feat(catalog): add Gradle Version Catalog navigation, completion, auto-update hints, and 1-click upgrade |
+
+### Status
+
+[OK] **Completed**
