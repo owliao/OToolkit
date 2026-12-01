@@ -62,7 +62,7 @@
 | **6.1** | M5 | Android 资源导航与行内色块预览（`R.*` / `@res` + `colors.xml`） | FR-10 | ✅ 已完成 | `11-30-m5-android-resource-nav` | `d828baf` | 2026-11-30 |
 | **6.2** | M5 | Device File Explorer（设备 & Debug App 沙盒文件浏览器） | FR-11 | ✅ 已完成 | `11-30-m5-device-file-explorer` | `0c7be05` | 2026-11-30 |
 | **6.3** | M5 | APK Analyzer（`.apk` 体积分布与 Manifest 分析 Custom Editor） | FR-12 | ✅ 已完成 | `11-30-m5-apk-analyzer` | `ea18873` | 2026-11-30 |
-| **6.4** | M5 | `v0.5.0` 签名打包（`.oiplugin`）与市场发布清单 | NFR-06 | ✅ 已完成 | `11-30-m5-release-packaging` | — | 2026-12-01 |
+| **6.4** | M5 | `v0.5.0` 签名打包（`.oiplugin`）与市场发布清单 | NFR-06 | ✅ 已完成 | `11-30-m5-release-packaging` | `61b6b85` | 2026-12-01 |
 
 ---
 

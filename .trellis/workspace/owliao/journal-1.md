@@ -364,3 +364,25 @@ Completed and verified M5 Step 6.3: binary=true Custom Editor for *.apk using O(
 ### Status
 
 [OK] **Completed**
+
+
+## Session 12: Step 6.4: v0.5.0 Release Packaging & M5 Wrap-Up
+<!-- trellis-session: v=2 fp=78d9108f1bbfba8f -->
+
+**Date**: 2026-12-01
+**Task**: Step 6.4: v0.5.0 Release Packaging & M5 Wrap-Up
+**Branch**: `main`
+
+### Summary
+
+Completed M5 Step 6.4 and wrapped up Phase 6 (v0.5.0): bumped version to 0.5.0, updated README.md and docs/RELEASE_v0.5.0.md, passed full quality gates (110/110 Rust tests, Node APK parser tests, 0 clippy warnings, static red-line audit), generated and verified signed owliao.android-otoolkit-0.5.0.oiplugin (436.4 KiB), and archived M5 tasks.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `61b6b85` | release(v0.5.0): bump version to 0.5.0 and add release notes for M5 |
+
+### Status
+
+[OK] **Completed**

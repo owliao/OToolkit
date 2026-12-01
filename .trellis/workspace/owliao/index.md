@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 11
-- **Last Active**: 2026-11-30
+- **Total Sessions**: 12
+- **Last Active**: 2026-12-01
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~366 | Active |
+| `journal-1.md` | ~388 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 12 | 2026-12-01 | Step 6.4: v0.5.0 Release Packaging & M5 Wrap-Up | `61b6b85` | `main` |
 | 11 | 2026-11-30 | Step 6.3: Binary APK Analyzer Custom Editor | `ea18873` | `main` |
 | 10 | 2026-11-30 | Step 6.2: Device File Explorer (Standard & run-as Sandbox) | `0c7be05` | `main` |
 | 9 | 2026-11-30 | Step 6.1: Android Resource Navigation & Inline Color Preview | `d828baf` | `main` |
