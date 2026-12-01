@@ -86,11 +86,25 @@
 
 ---
 
-## 安装方式
+## 安装与前置依赖
 
 1. 获取或本地打包签名归档 `owliao.android-otoolkit-0.5.0.oiplugin`（开发调试阶段也可在项目根目录运行 `openidea-plugin link .`）。
 2. 在 OpenIDEA 中打开 **Settings › Plugins › Install from Disk…** 选择 `owliao.android-otoolkit-0.5.0.oiplugin` 安装。
 3. 授予必需权限（`project.read`、`storage`、`process:adb`），并按需开启可选权限（`process:gradle`、`process:scrcpy`、`process:emulator`、`project.write`、`editor.read`/`editor.write`、`events`、`net:*`）。
+
+### 外部命令行依赖说明（不会自动下载）
+所有静态 IDE 能力（**Android 资源导航与取色器**、**Version Catalog**、**VectorDrawable 实时预览**、**二进制 APK 分析器**）均**零外部依赖、开箱即用**。
+
+真机与模拟器调试依赖本机 CLI 工具（因 WASM 沙盒安全机制不会自动下载）。插件已在 `Android OToolkit` 侧边栏内置了 **Environment & Install Guide（环境与安装指引）**（点击右上角扳手图标或底部 `Setup`，缺失工具报错时也会出现一键入口），提供按系统区分的一键复制安装命令与官方下载页直达：
+
+- **ADB（`platform-tools`，真机/模拟器调试必需）**：
+  - macOS：`brew install --cask android-platform-tools`
+  - Windows：`winget install Google.PlatformTools`
+  - Linux：`sudo apt install android-tools-adb`
+  - 已安装 Android Studio 的用户通常已自带。
+- **Scrcpy（可选，60 FPS 投屏）**：
+  - macOS：`brew install scrcpy` · Windows：`winget install Genymobile.scrcpy` · Linux：`sudo apt install scrcpy`
+- **Gradle / Android Emulator（可选）**：含 `./gradlew` 的项目首次构建会自动拉取 Gradle；AVD 模拟器可通过 Android Studio SDK Manager 安装。
 
 ---
 

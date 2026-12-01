@@ -67,6 +67,16 @@ impl From<&ResolvedAppSummary> for DashboardAppSummary {
     }
 }
 
+/// Environment tool readiness / capability status pushed to `web/devices/app.js`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardToolStatus {
+    pub adb_ready: bool,
+    pub gradle_granted: bool,
+    pub emulator_granted: bool,
+    pub scrcpy_granted: bool,
+}
+
 /// Messages pushed from Rust WASM to `web/devices/app.js` via `host::post_view_message`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -81,11 +91,14 @@ pub enum DevicesHostToWebMsg {
         recent_wifi: Vec<String>,
         recent_deep_links: Vec<String>,
         status_message: String,
+        tools: DashboardToolStatus,
     },
     #[serde(rename_all = "camelCase")]
     Notice {
         level: String,
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setup_tool: Option<String>,
     },
 }
 
@@ -100,6 +113,9 @@ pub enum DevicesWebToHostMsg {
     QuickMenu,
     LaunchEmulator,
     OpenLogcat,
+    OpenUrl {
+        url: String,
+    },
     SelectDevice {
         serial: String,
     },

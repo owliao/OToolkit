@@ -10,8 +10,8 @@ pub use device_tree::{
     parse_tree_key, recent_link_key, recent_wifi_key, render_device_tree,
 };
 pub use devices_bridge::{
-    DashboardAppSummary, DashboardDeviceItem, DevicesHostToWebMsg, DevicesWebToHostMsg,
-    parse_devices_web_message, post_devices_message,
+    DashboardAppSummary, DashboardDeviceItem, DashboardToolStatus, DevicesHostToWebMsg,
+    DevicesWebToHostMsg, parse_devices_web_message, post_devices_message,
 };
 pub use files_bridge::{
     FilesHostToWebMsg, FilesWebToHostMsg, VIEW_FILES, parse_files_web_message, post_files_message,

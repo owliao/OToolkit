@@ -22,9 +22,23 @@
     recentSection: document.getElementById("recent-section"),
     recentBadge: document.getElementById("recent-badge"),
     recentList: document.getElementById("recent-list"),
+    dashboardView: document.getElementById("dashboard-view"),
+    setupView: document.getElementById("setup-view"),
+    btnSetupBack: document.getElementById("btn-setup-back"),
+    btnSetupRecheck: document.getElementById("btn-setup-recheck"),
+    osTabs: document.getElementById("os-tabs"),
+    setupCards: document.getElementById("setup-cards"),
     footerStatus: document.getElementById("footer-status"),
+    btnFooterSetup: document.getElementById("btn-footer-setup"),
     btnFooterLogcat: document.getElementById("btn-footer-logcat"),
   };
+
+  function detectDefaultOs() {
+    const ua = (navigator.userAgent || navigator.platform || "").toLowerCase();
+    if (ua.includes("win")) return "windows";
+    if (ua.includes("linux") && !ua.includes("android")) return "linux";
+    return "macos";
+  }
 
   const state = {
     devicesLoaded: false,
@@ -35,7 +49,75 @@
     recentWifi: [],
     recentDeepLinks: [],
     statusMessage: "Ready",
+    tools: {
+      adbReady: true,
+      gradleGranted: false,
+      emulatorGranted: false,
+      scrcpyGranted: false,
+    },
+    showSetup: false,
+    setupFocusTool: null,
+    selectedOs: detectDefaultOs(),
   };
+
+  const SETUP_GUIDES = [
+    {
+      id: "adb",
+      name: "ADB (Android Platform-Tools)",
+      required: true,
+      desc: "Required for device discovery, Wi-Fi ADB, Logcat, Device Files, and ADB Idea actions.",
+      url: "https://developer.android.com/tools/releases/platform-tools",
+      urlLabel: "Platform-Tools Download ↗",
+      commands: {
+        macos: "brew install --cask android-platform-tools",
+        windows: "winget install Google.PlatformTools",
+        linux: "sudo apt install android-tools-adb",
+      },
+      note: "Included automatically if Android Studio is already installed.",
+    },
+    {
+      id: "scrcpy",
+      name: "Scrcpy (Screen Mirroring)",
+      required: false,
+      desc: "Optional — mirrors and controls your Android device screen at 60 FPS.",
+      url: "https://github.com/Genymobile/scrcpy/releases",
+      urlLabel: "GitHub Releases ↗",
+      commands: {
+        macos: "brew install scrcpy",
+        windows: "winget install Genymobile.scrcpy",
+        linux: "sudo apt install scrcpy",
+      },
+      note: "Enable optional process:scrcpy permission after installing.",
+    },
+    {
+      id: "emulator",
+      name: "Android Emulator (AVD)",
+      required: false,
+      desc: "Optional — discovers and launches local Android Virtual Devices.",
+      url: "https://developer.android.com/studio",
+      urlLabel: "Android Studio ↗",
+      commands: {
+        macos: "sdkmanager \"emulator\" \"platform-tools\"",
+        windows: "sdkmanager \"emulator\" \"platform-tools\"",
+        linux: "sdkmanager \"emulator\" \"platform-tools\"",
+      },
+      note: "Install via Android Studio › SDK Manager › Android Emulator.",
+    },
+    {
+      id: "gradle",
+      name: "Gradle (Build & Run)",
+      required: false,
+      desc: "Optional — powers Build, Install & Run and top-bar Run Configurations.",
+      url: "https://gradle.org/install/",
+      urlLabel: "Gradle Install ↗",
+      commands: {
+        macos: "brew install gradle",
+        windows: "winget install Gradle.Gradle",
+        linux: "sdk install gradle",
+      },
+      note: "Projects with ./gradlew automatically download Gradle on first build.",
+    },
+  ];
 
   function post(msg) {
     if (openidea && typeof openidea.postMessage === "function") {
@@ -124,6 +206,9 @@
       { tag: "polyline", points: "4 7.5 12 12 20 7.5" },
       { tag: "line", x1: "12", y1: "12", x2: "12", y2: "21" },
     ],
+    wrench: [
+      { tag: "path", d: "M14.7 6.3a4 4 0 0 0-5.4 5.4l-5.6 5.6a1.6 1.6 0 0 0 2.3 2.3l5.6-5.6a4 4 0 0 0 5.4-5.4l-2.2 2.2-2.3-2.3 2.2-2.2z" },
+    ],
   };
 
   function svgIcon(name, size) {
@@ -149,23 +234,93 @@
     return svg;
   }
 
-  function showNotice(level, message) {
+  function copyText(text, btn) {
+    const markCopied = () => {
+      const prev = btn.textContent;
+      btn.textContent = "Copied ✓";
+      setTimeout(() => {
+        btn.textContent = prev;
+      }, 1400);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(markCopied).catch(() => fallbackCopy(text, markCopied));
+    } else {
+      fallbackCopy(text, markCopied);
+    }
+  }
+
+  function fallbackCopy(text, onDone) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+      onDone();
+    } catch {
+      // Clipboard blocked in sandbox; user can select from code box directly.
+    }
+    document.body.removeChild(ta);
+  }
+
+  function openSetupGuide(focusTool) {
+    state.showSetup = true;
+    state.setupFocusTool = focusTool || null;
+    renderViewMode();
+    renderSetupGuide();
+  }
+
+  function closeSetupGuide() {
+    state.showSetup = false;
+    state.setupFocusTool = null;
+    renderViewMode();
+  }
+
+  function renderViewMode() {
+    els.dashboardView.classList.toggle("hidden", state.showSetup);
+    els.setupView.classList.toggle("hidden", !state.showSetup);
+  }
+
+  function showNotice(level, message, setupTool) {
+    clear(els.noticeBanner);
     if (!message) {
       els.noticeBanner.classList.add("hidden");
-      els.noticeBanner.textContent = "";
       return;
     }
     els.noticeBanner.className = "notice-bar " + (level || "info");
-    els.noticeBanner.textContent = message;
+    const text = document.createElement("span");
+    text.className = "notice-text";
+    text.textContent = message;
+    els.noticeBanner.appendChild(text);
+
+    if (setupTool) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "notice-action";
+      btn.textContent = "Install Guide";
+      btn.addEventListener("click", () => openSetupGuide(setupTool));
+      els.noticeBanner.appendChild(btn);
+    }
   }
+
+  let setupTopBtn = null;
 
   function initStaticChrome() {
     // Topbar icon buttons
     const topBtns = [
-      { icon: "refresh", title: "Refresh ADB Devices", onClick: () => post({ type: "refresh" }) },
-      { icon: "wifi", title: "ADB Wi-Fi Debugging", onClick: () => post({ type: "wifiMenu" }) },
-      { icon: "logcat", title: "Open Logcat", onClick: () => post({ type: "openLogcat" }) },
-      { icon: "bolt", title: "ADB Idea Quick Menu", onClick: () => post({ type: "quickMenu" }) },
+      { id: "refresh", icon: "refresh", title: "Refresh ADB Devices", onClick: () => post({ type: "refresh" }) },
+      { id: "wifi", icon: "wifi", title: "ADB Wi-Fi Debugging", onClick: () => post({ type: "wifiMenu" }) },
+      { id: "logcat", icon: "logcat", title: "Open Logcat", onClick: () => post({ type: "openLogcat" }) },
+      { id: "quick", icon: "bolt", title: "ADB Idea Quick Menu", onClick: () => post({ type: "quickMenu" }) },
+      {
+        id: "setup",
+        icon: "wrench",
+        title: "Environment & Install Guide",
+        onClick: () => (state.showSetup ? closeSetupGuide() : openSetupGuide(state.envError ? "adb" : null)),
+      },
     ];
     clear(els.topbarActions);
     for (const def of topBtns) {
@@ -176,6 +331,7 @@
       btn.setAttribute("aria-label", def.title);
       btn.appendChild(svgIcon(def.icon, 14));
       btn.addEventListener("click", def.onClick);
+      if (def.id === "setup") setupTopBtn = btn;
       els.topbarActions.appendChild(btn);
     }
 
@@ -257,13 +413,22 @@
     const title = document.createElement("span");
     title.className = "alert-title";
     title.textContent = "ADB Unavailable";
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "alert-btn";
-    btn.textContent = "Setup & Retry";
-    btn.addEventListener("click", () => post({ type: "envWarning" }));
+    const btnGroup = document.createElement("div");
+    btnGroup.className = "device-badges";
+    const guideBtn = document.createElement("button");
+    guideBtn.type = "button";
+    guideBtn.className = "alert-btn";
+    guideBtn.textContent = "Install Guide";
+    guideBtn.addEventListener("click", () => openSetupGuide("adb"));
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "alert-btn";
+    retryBtn.textContent = "Retry";
+    retryBtn.addEventListener("click", () => post({ type: "envWarning" }));
+    btnGroup.appendChild(guideBtn);
+    btnGroup.appendChild(retryBtn);
     head.appendChild(title);
-    head.appendChild(btn);
+    head.appendChild(btnGroup);
 
     const detail = document.createElement("div");
     detail.className = "alert-detail";
@@ -577,12 +742,115 @@
     });
   }
 
+  function toolStatusBadge(toolId) {
+    const t = state.tools || {};
+    if (toolId === "adb") {
+      return state.envError || !t.adbReady
+        ? { text: "Needs Setup", cls: "danger" }
+        : { text: "Ready", cls: "success" };
+    }
+    if (toolId === "scrcpy") {
+      return t.scrcpyGranted ? { text: "Granted", cls: "success" } : { text: "Optional", cls: "" };
+    }
+    if (toolId === "emulator") {
+      return t.emulatorGranted ? { text: "Granted", cls: "success" } : { text: "Optional", cls: "" };
+    }
+    if (toolId === "gradle") {
+      return t.gradleGranted ? { text: "Granted", cls: "success" } : { text: "Optional", cls: "" };
+    }
+    return { text: "Optional", cls: "" };
+  }
+
+  function renderSetupGuide() {
+    clear(els.osTabs);
+    const osList = [
+      { id: "macos", label: "macOS" },
+      { id: "windows", label: "Windows" },
+      { id: "linux", label: "Linux" },
+    ];
+    for (const os of osList) {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.role = "tab";
+      tab.className = "os-tab" + (state.selectedOs === os.id ? " active" : "");
+      tab.textContent = os.label;
+      tab.addEventListener("click", () => {
+        state.selectedOs = os.id;
+        renderSetupGuide();
+      });
+      els.osTabs.appendChild(tab);
+    }
+
+    clear(els.setupCards);
+    for (const guide of SETUP_GUIDES) {
+      const card = document.createElement("div");
+      card.className =
+        "setup-card" + (state.setupFocusTool === guide.id ? " highlight" : "");
+
+      const head = document.createElement("div");
+      head.className = "setup-card-head";
+      const name = document.createElement("span");
+      name.className = "setup-card-name";
+      name.textContent = guide.name;
+      const badgeInfo = toolStatusBadge(guide.id);
+      const pill = document.createElement("span");
+      pill.className = "pill" + (badgeInfo.cls ? " " + badgeInfo.cls : "");
+      pill.textContent = badgeInfo.text;
+      head.appendChild(name);
+      head.appendChild(pill);
+      card.appendChild(head);
+
+      const desc = document.createElement("div");
+      desc.className = "setup-card-desc";
+      desc.textContent = guide.desc;
+      card.appendChild(desc);
+
+      const cmd = guide.commands[state.selectedOs] || guide.commands.macos;
+      const cmdBox = document.createElement("div");
+      cmdBox.className = "cmd-box";
+      const code = document.createElement("code");
+      code.className = "cmd-code";
+      code.textContent = cmd;
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "mini-pill-btn";
+      copyBtn.textContent = "Copy";
+      copyBtn.addEventListener("click", () => copyText(cmd, copyBtn));
+      cmdBox.appendChild(code);
+      cmdBox.appendChild(copyBtn);
+      card.appendChild(cmdBox);
+
+      const foot = document.createElement("div");
+      foot.className = "setup-card-foot";
+      const note = document.createElement("span");
+      note.className = "setup-note";
+      note.textContent = guide.note;
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.className = "ghost-link";
+      dlBtn.textContent = guide.urlLabel;
+      dlBtn.addEventListener("click", () => post({ type: "openUrl", url: guide.url }));
+      foot.appendChild(note);
+      foot.appendChild(dlBtn);
+      card.appendChild(foot);
+
+      els.setupCards.appendChild(card);
+    }
+  }
+
   function renderAll() {
     renderTopStatus();
+    if (setupTopBtn) {
+      setupTopBtn.classList.toggle("warn-highlight", Boolean(state.envError));
+    }
     renderEnvBanner();
     renderDevices();
     renderAppCard();
     renderRecent();
+    renderViewMode();
+    if (state.showSetup) {
+      renderSetupGuide();
+    }
     els.footerStatus.textContent = state.statusMessage || "Ready";
   }
 
@@ -593,7 +861,12 @@
   els.btnBuildRun.addEventListener("click", () =>
     post({ type: "appAction", action: "build_run" }),
   );
+  els.btnFooterSetup.addEventListener("click", () =>
+    state.showSetup ? closeSetupGuide() : openSetupGuide(state.envError ? "adb" : null),
+  );
   els.btnFooterLogcat.addEventListener("click", () => post({ type: "openLogcat" }));
+  els.btnSetupBack.addEventListener("click", closeSetupGuide);
+  els.btnSetupRecheck.addEventListener("click", () => post({ type: "refresh" }));
 
   if (openidea && typeof openidea.onMessage === "function") {
     openidea.onMessage((raw) => {
@@ -614,10 +887,18 @@
         state.recentWifi = Array.isArray(msg.recentWifi) ? msg.recentWifi : [];
         state.recentDeepLinks = Array.isArray(msg.recentDeepLinks) ? msg.recentDeepLinks : [];
         state.statusMessage = msg.statusMessage || "Ready";
-        showNotice(null, "");
+        if (msg.tools && typeof msg.tools === "object") {
+          state.tools = {
+            adbReady: Boolean(msg.tools.adbReady),
+            gradleGranted: Boolean(msg.tools.gradleGranted),
+            emulatorGranted: Boolean(msg.tools.emulatorGranted),
+            scrcpyGranted: Boolean(msg.tools.scrcpyGranted),
+          };
+        }
+        showNotice(null, "", null);
         renderAll();
       } else if (msg.type === "notice") {
-        showNotice(msg.level || "info", msg.message || "");
+        showNotice(msg.level || "info", msg.message || "", msg.setupTool || null);
         if (msg.message) els.footerStatus.textContent = msg.message;
       }
     });

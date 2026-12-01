@@ -86,11 +86,25 @@ All-in-one Android development, device debugging, and power-tools plugin for **O
 
 ---
 
-## Installation
+## Installation & Prerequisites
 
 1. Build or obtain the signed package `owliao.android-otoolkit-0.5.0.oiplugin` (or link the source directory during development via `openidea-plugin link .`).
 2. In OpenIDEA, open **Settings › Plugins › Install from Disk…** and select `owliao.android-otoolkit-0.5.0.oiplugin`.
 3. Grant the required capabilities (`project.read`, `storage`, `process:adb`), and optionally enable extra capabilities (`process:gradle`, `process:scrcpy`, `process:emulator`, `project.write`, `editor.read`/`editor.write`, `events`, `net:*`) as needed.
+
+### External CLI Dependencies (Not Auto-Downloaded)
+All static IDE features (**Resource Navigation & Color Picker**, **Version Catalog**, **VectorDrawable Preview**, and **Binary APK Analyzer**) work **out of the box with zero external tools**.
+
+Device debugging tools run locally on your machine and are **not auto-downloaded** by the WASM sandbox. The plugin includes a built-in **Environment & Install Guide** (click the wrench icon or **Setup** in the `Android OToolkit` sidebar) with OS-specific one-line install commands, copy buttons, and official download links:
+
+- **ADB (`platform-tools`, Required for device debugging)**:
+  - macOS: `brew install --cask android-platform-tools`
+  - Windows: `winget install Google.PlatformTools`
+  - Linux: `sudo apt install android-tools-adb`
+  - Included automatically if Android Studio is installed.
+- **Scrcpy (Optional, 60 FPS screen mirroring)**:
+  - macOS: `brew install scrcpy` · Windows: `winget install Genymobile.scrcpy` · Linux: `sudo apt install scrcpy`
+- **Gradle / Emulator (Optional)**: Projects with `./gradlew` auto-download Gradle on first run; Android Emulator is installed via Android Studio SDK Manager.
 
 ---
 

@@ -19,7 +19,7 @@
       <div id="env-banner" class="alert-card hidden" role="alert"></div>
       <div id="notice-banner" class="notice-bar hidden" role="status"></div>
 
-      <main class="content">
+      <main id="dashboard-view" class="content">
         <section class="section" aria-label="Connected Android Devices">
           <div class="section-head">
             <div class="section-title-group">
@@ -66,9 +66,30 @@
         </section>
       </main>
 
+      <main id="setup-view" class="content hidden" aria-label="Environment & Install Guide">
+        <div class="setup-header">
+          <button id="btn-setup-back" class="soft-btn" type="button">← Back</button>
+          <span class="setup-title">Environment &amp; Install Guide</span>
+          <button id="btn-setup-recheck" class="ghost-link" type="button">Re-check</button>
+        </div>
+        <div id="os-tabs" class="os-tabs" role="tablist" aria-label="Operating System"></div>
+        <div id="setup-cards" class="setup-cards"></div>
+        <div class="tip-card">
+          <div class="tip-title">Already installed via Android Studio / Homebrew?</div>
+          <div class="tip-body">
+            Open <strong>Settings › Plugins › Android OToolkit › Permissions</strong> and click
+            <strong>Choose executable…</strong> (or <strong>Reload Environment</strong>) to bind <code>adb</code>,
+            <code>scrcpy</code>, <code>gradle</code>, or <code>emulator</code> directly.
+          </div>
+        </div>
+      </main>
+
       <footer class="footer">
         <span id="footer-status" class="footer-status">Ready</span>
-        <button id="btn-footer-logcat" class="footer-link" type="button" title="Open Android Logcat">Logcat</button>
+        <div class="footer-links">
+          <button id="btn-footer-setup" class="footer-link" type="button" title="Environment & Install Guide">Setup</button>
+          <button id="btn-footer-logcat" class="footer-link" type="button" title="Open Android Logcat">Logcat</button>
+        </div>
       </footer>
     </div>
     <script src="app.js"></script>

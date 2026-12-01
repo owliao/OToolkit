@@ -46,11 +46,12 @@ use crate::validation::{
 };
 use crate::views::{
     AppActionKind, BTN_LOGCAT, BTN_QUICK_MENU, BTN_REFRESH, BTN_WIFI, DashboardAppSummary,
-    DashboardDeviceItem, DeviceActionKind, DeviceTreeSnapshot, DevicesHostToWebMsg,
-    DevicesWebToHostMsg, FilesHostToWebMsg, FilesWebToHostMsg, HostToWebMsg, LogcatDeviceOption,
-    LogcatPreset, ResolvedAppSummary, SECTION_APP, SECTION_DEVICES, SECTION_RECENT, TreeAction,
-    VIEW_FILES, VIEW_LOGCAT, WebToHostMsg, device_key, files_bridge, logcat_bridge,
-    parse_devices_web_message, parse_tree_key, post_devices_message, render_device_tree,
+    DashboardDeviceItem, DashboardToolStatus, DeviceActionKind, DeviceTreeSnapshot,
+    DevicesHostToWebMsg, DevicesWebToHostMsg, FilesHostToWebMsg, FilesWebToHostMsg, HostToWebMsg,
+    LogcatDeviceOption, LogcatPreset, ResolvedAppSummary, SECTION_APP, SECTION_DEVICES,
+    SECTION_RECENT, TreeAction, VIEW_FILES, VIEW_LOGCAT, WebToHostMsg, device_key, files_bridge,
+    logcat_bridge, parse_devices_web_message, parse_tree_key, post_devices_message,
+    render_device_tree,
 };
 
 /// Tool window view ID declared in `plugin.toml`.
@@ -210,6 +211,13 @@ impl AndroidOToolkit {
         let app = self
             .resolve_target_app()
             .map(|t| DashboardAppSummary::from(&t.to_summary()));
+        let tools = DashboardToolStatus {
+            adb_ready: self.env_error.is_none()
+                && self.granted_capabilities.contains("process:adb"),
+            gradle_granted: self.granted_capabilities.contains("process:gradle"),
+            emulator_granted: self.granted_capabilities.contains("process:emulator"),
+            scrcpy_granted: self.granted_capabilities.contains("process:scrcpy"),
+        };
         let msg = DevicesHostToWebMsg::State {
             devices_loaded: self.devices_loaded,
             env_error: self.env_error.as_ref().map(ToString::to_string),
@@ -223,6 +231,7 @@ impl AndroidOToolkit {
             } else {
                 self.last_status.clone()
             },
+            tools,
         };
         let _ = post_devices_message(&msg);
     }
@@ -337,6 +346,15 @@ impl AndroidOToolkit {
             DevicesWebToHostMsg::QuickMenu => self.cmd_quick_menu(ctx).map(|_| ()),
             DevicesWebToHostMsg::LaunchEmulator => self.cmd_launch_emulator(Some(ctx)).map(|_| ()),
             DevicesWebToHostMsg::OpenLogcat => self.cmd_open_logcat_default(Some(ctx)).map(|_| ()),
+            DevicesWebToHostMsg::OpenUrl { url } => {
+                if is_allowed_setup_url(&url) {
+                    host::open_url(&url)
+                } else {
+                    Err(Error::Invalid(format!(
+                        "Refused to open non-allowlisted URL: {url}"
+                    )))
+                }
+            }
             DevicesWebToHostMsg::SelectDevice { serial } => {
                 self.ensure_loaded(Some(ctx));
                 validate_serial(&serial).map_err(Error::from)?;
@@ -373,9 +391,12 @@ impl AndroidOToolkit {
         if let Err(err) = res
             && !matches!(err, Error::Cancelled)
         {
+            let err_text = err.to_string();
+            let setup_tool = infer_setup_tool_from_error(&err_text);
             let _ = post_devices_message(&DevicesHostToWebMsg::Notice {
                 level: "error".to_owned(),
-                message: err.to_string(),
+                message: err_text,
+                setup_tool,
             });
         }
         Ok(())
@@ -3218,6 +3239,34 @@ fn deliver_converted_file(
             Ok(msg)
         }
         Err(err) => Err(err),
+    }
+}
+
+fn is_allowed_setup_url(url: &str) -> bool {
+    matches!(
+        url.trim(),
+        "https://developer.android.com/tools/releases/platform-tools"
+            | "https://developer.android.com/studio"
+            | "https://github.com/Genymobile/scrcpy/releases"
+            | "https://gradle.org/install/"
+    )
+}
+
+fn infer_setup_tool_from_error(msg: &str) -> Option<String> {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("scrcpy") {
+        Some("scrcpy".to_owned())
+    } else if lower.contains("emulator") || lower.contains("avd") {
+        Some("emulator".to_owned())
+    } else if lower.contains("gradle") {
+        Some("gradle".to_owned())
+    } else if lower.contains("adb")
+        || lower.contains("platform-tools")
+        || lower.contains("no program was confirmed")
+    {
+        Some("adb".to_owned())
+    } else {
+        None
     }
 }
 
@@ -6341,5 +6390,38 @@ okhttp = "com.squareup.okhttp3:okhttp:4.11.0"
             )
             .expect("start app");
         assert!(mock.process_runs().iter().any(|r| r.args.iter().any(|a| a == "am")));
+
+        // 4. Setup guide openUrl allows official download pages and rejects untrusted URLs
+        plugin
+            .handle(
+                VIEW_DEVICES,
+                ViewEvent::Message(
+                    r#"{"type":"openUrl","url":"https://github.com/Genymobile/scrcpy/releases"}"#
+                        .into(),
+                ),
+                &inv,
+            )
+            .expect("allowed url");
+        plugin
+            .handle(
+                VIEW_DEVICES,
+                ViewEvent::Message(r#"{"type":"openUrl","url":"https://evil.example.com"}"#.into()),
+                &inv,
+            )
+            .expect("blocked url handled as notice");
+        let last_notice: DevicesHostToWebMsg = mock
+            .view_messages()
+            .into_iter()
+            .filter(|(v, _)| v == VIEW_DEVICES)
+            .filter_map(|(_, raw)| serde_json::from_str::<DevicesHostToWebMsg>(&raw).ok())
+            .next_back()
+            .expect("notice");
+        assert!(matches!(
+            last_notice,
+            DevicesHostToWebMsg::Notice { ref level, ref message, .. }
+            if level == "error" && message.contains("non-allowlisted")
+        ));
+        assert_eq!(infer_setup_tool_from_error("scrcpy not found"), Some("scrcpy".into()));
+        assert_eq!(infer_setup_tool_from_error("no program was confirmed for adb"), Some("adb".into()));
     }
 }
