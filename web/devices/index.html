@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Android OToolkit</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="topbar">
+        <div class="topbar-brand">
+          <span id="status-dot" class="status-dot idle" aria-hidden="true"></span>
+          <span class="topbar-title">Android OToolkit</span>
+        </div>
+        <div class="topbar-actions" id="topbar-actions"></div>
+      </header>
+
+      <div id="env-banner" class="alert-card hidden" role="alert"></div>
+      <div id="notice-banner" class="notice-bar hidden" role="status"></div>
+
+      <main class="content">
+        <section class="section" aria-label="Connected Android Devices">
+          <div class="section-head">
+            <div class="section-title-group">
+              <h2 class="section-title">Devices</h2>
+              <span id="devices-badge" class="count-pill">0</span>
+            </div>
+            <button id="btn-launch-avd" class="ghost-link" type="button" title="Launch Android Virtual Device (AVD)">
+              + Emulator
+            </button>
+          </div>
+          <div id="devices-list" class="devices-list"></div>
+        </section>
+
+        <section class="section" aria-label="Target Application">
+          <div class="section-head">
+            <div class="section-title-group">
+              <h2 class="section-title">Target App</h2>
+            </div>
+            <button id="btn-configure-app" class="ghost-link" type="button" title="Switch module, variant, or manual package override">
+              Configure
+            </button>
+          </div>
+
+          <div id="app-card" class="app-card"></div>
+
+          <button id="btn-build-run" class="primary-cta" type="button" title="Build APK with Gradle, install via ADB, and launch">
+            <span id="btn-build-run-icon" class="btn-icon" aria-hidden="true"></span>
+            <span class="cta-label">Build, Install &amp; Run</span>
+            <span id="cta-variant-pill" class="cta-pill hidden"></span>
+          </button>
+
+          <div id="app-lifecycle-grid" class="tile-grid cols-3"></div>
+          <div id="app-tools-grid" class="tile-grid cols-2"></div>
+        </section>
+
+        <section id="recent-section" class="section hidden" aria-label="Recent Shortcuts">
+          <div class="section-head">
+            <div class="section-title-group">
+              <h2 class="section-title">Recent</h2>
+              <span id="recent-badge" class="count-pill">0</span>
+            </div>
+          </div>
+          <div id="recent-list" class="recent-list"></div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span id="footer-status" class="footer-status">Ready</span>
+        <button id="btn-footer-logcat" class="footer-link" type="button" title="Open Android Logcat">Logcat</button>
+      </footer>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>

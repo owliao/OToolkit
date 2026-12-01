@@ -71,17 +71,21 @@ files = [
 [[contributes.views]]
 id = "android.devices"
 title = "Android OToolkit"
+icon = "icons/android-toolkit.svg"
 location = "right"
+web = "web/devices/index.html"
 
 [[contributes.views]]
 id = "android.logcat"
 title = "Android Logcat"
+icon = "icons/android-logcat.svg"
 location = "bottom"
 web = "web/logcat/index.html"
 
 [[contributes.views]]
 id = "android.files"
 title = "Device Files"
+icon = "icons/device-files.svg"
 location = "right"
 web = "web/files/index.html"
 
@@ -116,7 +120,20 @@ binary = true
 kinds = ["definition", "hover", "inlay-hints", "completion", "code-actions", "code-lenses", "colors"]
 languages = ["kotlin", "java", "xml", "groovy", "toml"]
 
+# ---------- Status Bar ----------
+[[contributes.statusBar]]
+id = "android-device"
+text = "📱 Android: Click to detect"
+tooltip = "Android OToolkit — Active Device (click to detect / switch)"
+command = "devices.refresh"
+align = "right"
+priority = 100
+
 # ---------- Menus ----------
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "devices.select"
+
 [[contributes.menus]]
 menu = "projectView.context"
 command = "apk.install"
@@ -143,6 +160,7 @@ category = "Android"
 [[contributes.commands]]
 id = "devices.select"
 title = "Android: Select Active Device"
+icon = "icons/device-switch.svg"
 category = "Android"
 
 [[contributes.commands]]

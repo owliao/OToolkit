@@ -18,7 +18,7 @@ use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
     ContentTab, Context, Error, Event, FileDialog, FileFilter, Invocation, Location,
     NotificationLevel, PickItem, Plugin, PluginRunConfiguration, Position, Range, RunConfigurations,
-    TextEdit, host, register_plugin,
+    StatusItem, StatusMenuEntry, TextEdit, host, register_plugin,
 };
 use serde::{Deserialize, Serialize};
 
@@ -45,17 +45,20 @@ use crate::validation::{
     validate_serial,
 };
 use crate::views::{
-    AppActionKind, BTN_LOGCAT, BTN_QUICK_MENU, BTN_REFRESH, BTN_WIFI, DeviceActionKind,
-    DeviceTreeSnapshot, FilesHostToWebMsg, FilesWebToHostMsg, HostToWebMsg, LogcatDeviceOption,
+    AppActionKind, BTN_LOGCAT, BTN_QUICK_MENU, BTN_REFRESH, BTN_WIFI, DashboardAppSummary,
+    DashboardDeviceItem, DeviceActionKind, DeviceTreeSnapshot, DevicesHostToWebMsg,
+    DevicesWebToHostMsg, FilesHostToWebMsg, FilesWebToHostMsg, HostToWebMsg, LogcatDeviceOption,
     LogcatPreset, ResolvedAppSummary, SECTION_APP, SECTION_DEVICES, SECTION_RECENT, TreeAction,
-    VIEW_FILES, VIEW_LOGCAT, WebToHostMsg, device_key, files_bridge, logcat_bridge, parse_tree_key,
-    render_device_tree,
+    VIEW_FILES, VIEW_LOGCAT, WebToHostMsg, device_key, files_bridge, logcat_bridge,
+    parse_devices_web_message, parse_tree_key, post_devices_message, render_device_tree,
 };
 
 /// Tool window view ID declared in `plugin.toml`.
 pub const VIEW_DEVICES: &str = "android.devices";
 /// Binary Custom Editor ID declared in `plugin.toml` for `*.apk` analysis.
 pub const VIEW_APK_ANALYZER: &str = "android.apk-analyzer";
+/// Status bar item ID declared in `plugin.toml` for the active Android device indicator & switcher.
+pub const STATUS_DEVICE_ID: &str = "android-device";
 
 /// Resolved target application coordinates used by ADB Idea actions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +97,7 @@ struct CatalogWorkspaceCache {
 pub struct AndroidOToolkit {
     initialized: bool,
     devices_loaded: bool,
+    auto_refreshed_devices: bool,
     granted_capabilities: HashSet<String>,
     env_error: Option<OToolkitError>,
     last_status: String,
@@ -129,6 +133,7 @@ impl Default for AndroidOToolkit {
         Self {
             initialized: false,
             devices_loaded: false,
+            auto_refreshed_devices: false,
             granted_capabilities: HashSet::new(),
             env_error: None,
             last_status: String::new(),
@@ -183,8 +188,249 @@ impl AndroidOToolkit {
         state::save_active_device(Some(serial));
         self.expanded_nodes.insert(device_key(serial));
         self.last_status = format!("Active device: {serial}");
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
+        self.sync_status_bar();
         self.push_logcat_context(None, None);
+    }
+
+    /// Synchronizes both the `android.devices` WebView Dashboard and tree view refresh signal.
+    fn sync_devices_view(&self) {
+        host::refresh_view(VIEW_DEVICES);
+        self.push_devices_dashboard();
+    }
+
+    /// Pushes the current in-memory dashboard snapshot to `web/devices/app.js` (zero I/O).
+    fn push_devices_dashboard(&self) {
+        let active_serial = self.state.active_device_serial.as_deref();
+        let devices: Vec<DashboardDeviceItem> = self
+            .cached_devices
+            .iter()
+            .map(|d| DashboardDeviceItem::from_device(d, active_serial))
+            .collect();
+        let app = self
+            .resolve_target_app()
+            .map(|t| DashboardAppSummary::from(&t.to_summary()));
+        let msg = DevicesHostToWebMsg::State {
+            devices_loaded: self.devices_loaded,
+            env_error: self.env_error.as_ref().map(ToString::to_string),
+            devices,
+            active_serial: self.state.active_device_serial.clone(),
+            app,
+            recent_wifi: self.state.recent_wifi_hosts.clone(),
+            recent_deep_links: self.state.recent_deep_links.clone(),
+            status_message: if self.last_status.trim().is_empty() {
+                "Ready".to_owned()
+            } else {
+                self.last_status.clone()
+            },
+        };
+        let _ = post_devices_message(&msg);
+    }
+
+    fn execute_device_action(
+        &mut self,
+        serial: &str,
+        action: DeviceActionKind,
+        ctx: &Invocation,
+    ) -> Result<(), Error> {
+        match action {
+            DeviceActionKind::Activate => {
+                validate_serial(serial).map_err(Error::from)?;
+                self.set_active_device(serial);
+            }
+            DeviceActionKind::Scrcpy => {
+                let _ = self.cmd_launch_scrcpy(Some(serial), Some(ctx))?;
+            }
+            DeviceActionKind::LogcatApp => {
+                let _ = self.cmd_open_logcat_preset(Some(serial), LogcatPreset::AppOnly, Some(ctx))?;
+            }
+            DeviceActionKind::LogcatAll => {
+                let _ = self.cmd_open_logcat_preset(Some(serial), LogcatPreset::All, Some(ctx))?;
+            }
+            DeviceActionKind::Shell => {
+                let _ = self.cmd_open_shell(Some(serial), Some(ctx))?;
+            }
+            DeviceActionKind::Screenshot => {
+                let _ = self.cmd_take_screenshot(Some(serial), Some(ctx))?;
+            }
+            DeviceActionKind::Files => {
+                let _ = self.cmd_open_device_files(Some(serial), false, Some(ctx))?;
+            }
+            DeviceActionKind::WifiSwitch => {
+                let _ = self.cmd_wifi_connect_usb(Some(serial), Some(ctx))?;
+            }
+            DeviceActionKind::WifiDisconnect => {
+                let _ = self.cmd_wifi_disconnect(serial, Some(ctx))?;
+            }
+            DeviceActionKind::FixStatus => {
+                if let Some(dev) = self.cached_devices.iter().find(|d| d.serial == serial)
+                    && matches!(dev.state, DeviceState::NoPermissions)
+                {
+                    host::notify(
+                        NotificationLevel::Warning,
+                        "Android OToolkit: Linux USB Permissions",
+                        "Install `android-udev-rules`, add your user to `plugdev`, then run `adb kill-server` and reconnect USB.",
+                    );
+                }
+                let _ = self.refresh_devices(Some(ctx))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn execute_app_action(&mut self, action: AppActionKind, ctx: &Invocation) -> Result<(), Error> {
+        match action {
+            AppActionKind::SwitchTarget => {
+                let _ = self.cmd_configure_target(Some(ctx))?;
+            }
+            AppActionKind::BuildRun => {
+                let _ = self.cmd_build_and_run(Some(ctx))?;
+            }
+            AppActionKind::Start => {
+                let _ = self.cmd_app_start(Some(ctx))?;
+            }
+            AppActionKind::Restart => {
+                let _ = self.cmd_app_restart(Some(ctx))?;
+            }
+            AppActionKind::ClearRestart => {
+                let _ = self.cmd_app_clear_and_restart(Some(ctx))?;
+            }
+            AppActionKind::Clear => {
+                let _ = self.cmd_app_clear_data(Some(ctx))?;
+            }
+            AppActionKind::Kill => {
+                let _ = self.cmd_app_kill(Some(ctx))?;
+            }
+            AppActionKind::Uninstall => {
+                let _ = self.cmd_app_uninstall(Some(ctx))?;
+            }
+            AppActionKind::Permissions => {
+                let _ = self.cmd_app_permissions(Some(ctx))?;
+            }
+            AppActionKind::DeepLink => {
+                let _ = self.cmd_app_deep_link(None, Some(ctx))?;
+            }
+            AppActionKind::LayoutBounds => {
+                let _ = self.cmd_toggle_layout_bounds(Some(ctx))?;
+            }
+            AppActionKind::SandboxFiles => {
+                let _ = self.cmd_open_device_files(None, true, Some(ctx))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn handle_devices_web_message(&mut self, raw: &str, ctx: &Invocation) -> Result<(), Error> {
+        let msg = parse_devices_web_message(raw)?;
+        let res: Result<(), Error> = match msg {
+            DevicesWebToHostMsg::Ready => {
+                self.ensure_loaded(Some(ctx));
+                if !self.devices_loaded && self.granted_capabilities.contains("process:adb") {
+                    let _ = self.refresh_devices(Some(ctx));
+                }
+                self.push_devices_dashboard();
+                Ok(())
+            }
+            DevicesWebToHostMsg::Refresh => self.refresh_devices(Some(ctx)).map(|_| ()),
+            DevicesWebToHostMsg::EnvWarning => self.handle_env_warning_click(Some(ctx)),
+            DevicesWebToHostMsg::WifiMenu => self.cmd_wifi_menu(Some(ctx)).map(|_| ()),
+            DevicesWebToHostMsg::QuickMenu => self.cmd_quick_menu(ctx).map(|_| ()),
+            DevicesWebToHostMsg::LaunchEmulator => self.cmd_launch_emulator(Some(ctx)).map(|_| ()),
+            DevicesWebToHostMsg::OpenLogcat => self.cmd_open_logcat_default(Some(ctx)).map(|_| ()),
+            DevicesWebToHostMsg::SelectDevice { serial } => {
+                self.ensure_loaded(Some(ctx));
+                validate_serial(&serial).map_err(Error::from)?;
+                self.set_active_device(&serial);
+                Ok(())
+            }
+            DevicesWebToHostMsg::DeviceAction { serial, action } => {
+                if let Some(kind) = DeviceActionKind::parse(&action) {
+                    self.execute_device_action(&serial, kind, ctx)
+                } else {
+                    Err(Error::Invalid(format!("Unknown device action: {action}")))
+                }
+            }
+            DevicesWebToHostMsg::AppAction { action } => {
+                if let Some(kind) = AppActionKind::parse(&action) {
+                    self.execute_app_action(kind, ctx)
+                } else {
+                    Err(Error::Invalid(format!("Unknown app action: {action}")))
+                }
+            }
+            DevicesWebToHostMsg::RecentWifi { index } => {
+                self.cmd_wifi_reconnect_index(index, Some(ctx)).map(|_| ())
+            }
+            DevicesWebToHostMsg::RecentDeepLink { index } => {
+                self.ensure_loaded(Some(ctx));
+                if let Some(uri) = self.state.recent_deep_links.get(index).cloned() {
+                    self.cmd_app_deep_link(Some(&uri), Some(ctx)).map(|_| ())
+                } else {
+                    Ok(())
+                }
+            }
+        };
+
+        if let Err(err) = res
+            && !matches!(err, Error::Cancelled)
+        {
+            let _ = post_devices_message(&DevicesHostToWebMsg::Notice {
+                level: "error".to_owned(),
+                message: err.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Publishes the live active Android device indicator and dropdown switcher menu to the
+    /// OpenIDEA Status Bar (`STATUS_DEVICE_ID`). Purely in-memory — never spawns external CLIs.
+    fn sync_status_bar(&self) {
+        let (item, menu) = build_device_status_bar(
+            self.devices_loaded,
+            self.env_error.as_ref(),
+            &self.cached_devices,
+            self.state.active_device_serial.as_deref(),
+        );
+        if host::set_status_item_menu(STATUS_DEVICE_ID, &item, &menu).is_err() {
+            host::set_status_item(STATUS_DEVICE_ID, &item);
+        }
+    }
+
+    /// Best-effort one-shot background device detection when opening files in an Android project,
+    /// so the Status Bar immediately shows the connected device without requiring a manual click.
+    fn try_auto_refresh_devices(&mut self, ctx: Option<&Invocation>) {
+        if self.devices_loaded
+            || self.auto_refreshed_devices
+            || self.cached_project.is_none()
+            || !self.granted_capabilities.contains("process:adb")
+        {
+            return;
+        }
+        self.auto_refreshed_devices = true;
+        if let Ok(list) = devices::list_devices(true) {
+            self.cached_devices = list;
+            self.devices_loaded = true;
+            self.env_error = None;
+
+            let online: Vec<&Device> = self
+                .cached_devices
+                .iter()
+                .filter(|d| d.state.is_online())
+                .collect();
+            let active_online = self
+                .state
+                .active_device_serial
+                .as_deref()
+                .is_some_and(|s| online.iter().any(|d| d.serial == s));
+            if !active_online && online.len() == 1 {
+                let only_serial = online[0].serial.clone();
+                self.state.active_device_serial = Some(only_serial.clone());
+                state::save_active_device(Some(&only_serial));
+                self.expanded_nodes.insert(device_key(&only_serial));
+            }
+            self.sync_devices_view();
+            self.sync_status_bar();
+            self.push_logcat_context(ctx, None);
+        }
     }
 
     /// Refreshes connected Android devices (`adb devices -l`) and rescans the active workspace.
@@ -240,13 +486,15 @@ impl AndroidOToolkit {
                     online.len()
                 );
                 self.last_status = summary.clone();
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
+                self.sync_status_bar();
                 Ok(summary)
             }
             Err(err) => {
                 self.env_error = Some(err.clone());
                 self.last_status = "ADB unavailable".into();
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
+                self.sync_status_bar();
                 Err(err.into())
             }
         }
@@ -465,12 +713,20 @@ impl AndroidOToolkit {
         Ok(target)
     }
 
-    fn cmd_select_device(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
-        let _ = self.refresh_devices(ctx)?;
-        if self.cached_devices.is_empty() {
-            return Err(OToolkitError::NoDeviceConnected.into());
+    fn cmd_select_device(
+        &mut self,
+        ctx: Option<&Invocation>,
+        arg: Option<&str>,
+    ) -> Result<String, Error> {
+        if let Some(serial) = arg.map(str::trim).filter(|s| !s.is_empty()) {
+            validate_serial(serial).map_err(Error::from)?;
+            self.ensure_loaded(ctx);
+            self.set_active_device(serial);
+            return Ok(format!("Active device set to {serial}"));
         }
-        let items: Vec<PickItem> = self
+
+        let _ = self.refresh_devices(ctx)?;
+        let mut items: Vec<PickItem> = self
             .cached_devices
             .iter()
             .map(|d| {
@@ -484,12 +740,36 @@ impl AndroidOToolkit {
                 PickItem::new(&d.serial, &label).description(&desc)
             })
             .collect();
-        let Some(chosen) = host::pick("Select Active Android Device", &items)? else {
+        items.push(
+            PickItem::new("__emulator__", "▶ Launch AVD Emulator…")
+                .description("Start an Android Virtual Device"),
+        );
+        items.push(
+            PickItem::new("__wifi__", "📡 Connect Device via Wi-Fi…")
+                .description("USB → TCP/IP 5555, Android 11+ Pairing, or Recent"),
+        );
+        items.push(
+            PickItem::new("__refresh__", "↻ Refresh Devices").description("Re-run adb devices -l"),
+        );
+
+        let title = if self.cached_devices.is_empty() {
+            "No Android Device Connected — Choose an Action"
+        } else {
+            "Select Active Android Device"
+        };
+        let Some(chosen) = host::pick(title, &items)? else {
             return Err(Error::Cancelled);
         };
-        validate_serial(&chosen).map_err(Error::from)?;
-        self.set_active_device(&chosen);
-        Ok(format!("Active device set to {chosen}"))
+        match chosen.as_str() {
+            "__emulator__" => self.cmd_launch_emulator(ctx),
+            "__wifi__" => self.cmd_wifi_menu(ctx),
+            "__refresh__" => self.refresh_devices(ctx),
+            _ => {
+                validate_serial(&chosen).map_err(Error::from)?;
+                self.set_active_device(&chosen);
+                Ok(format!("Active device set to {chosen}"))
+            }
+        }
     }
 
     fn cmd_wifi_menu(&mut self, ctx: Option<&Invocation>) -> Result<String, Error> {
@@ -742,7 +1022,7 @@ impl AndroidOToolkit {
                             &format!("{launched}. Click Build & Run again once booted."),
                         );
                         self.last_status = launched.clone();
-                        host::refresh_view(VIEW_DEVICES);
+                        self.sync_devices_view();
                         return Ok(launched);
                     }
                 }
@@ -791,7 +1071,7 @@ impl AndroidOToolkit {
         self.pending_deploys
             .insert(pipeline.module_gradle_path.clone(), pipeline);
         self.last_status = msg.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -829,7 +1109,7 @@ impl AndroidOToolkit {
 
         host::notify(NotificationLevel::Info, "Android OToolkit: Install APK", &res.message);
         self.last_status = res.message.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(res.message)
     }
 
@@ -849,7 +1129,7 @@ impl AndroidOToolkit {
             );
         }
         self.last_status = res.message.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         self.push_logcat_context(ctx, None);
         Ok(res.message)
     }
@@ -860,7 +1140,7 @@ impl AndroidOToolkit {
         let res = actions::restart_app(&dev.serial, &app.application_id, app.launcher_activity.as_deref())
             .map_err(Error::from)?;
         self.last_status = res.message.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         self.push_logcat_context(ctx, None);
         Ok(res.message)
     }
@@ -871,7 +1151,7 @@ impl AndroidOToolkit {
         let msg = actions::clear_app_data(&dev.serial, &app.application_id).map_err(Error::from)?;
         self.last_status = msg.clone();
         host::notify(NotificationLevel::Info, "Android OToolkit", &msg);
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -887,7 +1167,7 @@ impl AndroidOToolkit {
         let msg = format!("Cleared data & {}", res.message);
         self.last_status = msg.clone();
         host::notify(NotificationLevel::Info, "Android OToolkit", &msg);
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         self.push_logcat_context(ctx, None);
         Ok(msg)
     }
@@ -897,7 +1177,7 @@ impl AndroidOToolkit {
         let app = self.require_target_app()?;
         let msg = actions::kill_app(&dev.serial, &app.application_id).map_err(Error::from)?;
         self.last_status = msg.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -907,7 +1187,7 @@ impl AndroidOToolkit {
         let res = actions::uninstall_app(&dev.serial, &app.application_id).map_err(Error::from)?;
         host::notify(NotificationLevel::Info, "Android OToolkit: Uninstall", &res.message);
         self.last_status = res.message.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(res.message)
     }
 
@@ -921,7 +1201,7 @@ impl AndroidOToolkit {
         )?;
         self.last_status = msg.clone();
         host::notify(NotificationLevel::Info, "Android OToolkit: Permissions", &msg);
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -983,7 +1263,7 @@ impl AndroidOToolkit {
             trimmed,
         );
         self.last_status = msg.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -1029,7 +1309,7 @@ impl AndroidOToolkit {
             self.state.target_override = None;
             state::save_target_override(self.cached_project_root.as_deref(), None);
             self.last_status = "Reset target app to auto-detect".into();
-            host::refresh_view(VIEW_DEVICES);
+            self.sync_devices_view();
             self.push_logcat_context(ctx, None);
             return Ok(self.last_status.clone());
         }
@@ -1047,7 +1327,7 @@ impl AndroidOToolkit {
             state::save_target_override(self.cached_project_root.as_deref(), Some(&cfg));
             self.state.target_override = Some(cfg);
             self.last_status = format!("Target set to {mod_path} ({var_name})");
-            host::refresh_view(VIEW_DEVICES);
+            self.sync_devices_view();
             self.push_logcat_context(ctx, None);
             return Ok(self.last_status.clone());
         }
@@ -1103,7 +1383,7 @@ impl AndroidOToolkit {
         state::save_target_override(self.cached_project_root.as_deref(), Some(&cfg));
         self.state.target_override = Some(cfg);
         self.last_status = format!("Target package set to {pkg}");
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         self.push_logcat_context(ctx, None);
         Ok(self.last_status.clone())
     }
@@ -1118,7 +1398,7 @@ impl AndroidOToolkit {
         );
         self.last_status = msg.clone();
         host::notify(NotificationLevel::Info, "Android OToolkit", &msg);
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -1133,7 +1413,7 @@ impl AndroidOToolkit {
         };
         let msg = actions::open_adb_shell(&dev).map_err(Error::from)?;
         self.last_status = msg.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -1166,7 +1446,7 @@ impl AndroidOToolkit {
         let msg = format!("Screenshot saved: {}", res.local_path);
         host::notify(NotificationLevel::Info, "Android OToolkit: Screenshot", &msg);
         self.last_status = msg.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -1183,7 +1463,7 @@ impl AndroidOToolkit {
         match scrcpy::launch_scrcpy(&dev, &settings.scrcpy) {
             Ok(msg) => {
                 self.last_status = msg.clone();
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
                 Ok(msg)
             }
             Err(err) => {
@@ -1191,7 +1471,7 @@ impl AndroidOToolkit {
                 let body = format_error_with_hint(&err, "scrcpy");
                 host::notify(NotificationLevel::Warning, "Android OToolkit: Scrcpy Unavailable", &body);
                 self.last_status = "Scrcpy unavailable".into();
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
                 Err(err.into())
             }
         }
@@ -1209,7 +1489,7 @@ impl AndroidOToolkit {
                     &body,
                 );
                 self.last_status = "Emulator unavailable".into();
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
                 return Err(err.into());
             }
         };
@@ -1218,7 +1498,7 @@ impl AndroidOToolkit {
             let msg = "No Android Virtual Devices (AVDs) found. Create an AVD via Android Studio Device Manager or `avdmanager`.";
             host::notify(NotificationLevel::Info, "Android OToolkit: Emulator", msg);
             self.last_status = "No AVDs found".into();
-            host::refresh_view(VIEW_DEVICES);
+            self.sync_devices_view();
             return Err(Error::NotFound(msg.into()));
         }
 
@@ -1245,7 +1525,7 @@ impl AndroidOToolkit {
                     &format!("{msg}. Click Refresh once the emulator finishes booting."),
                 );
                 self.last_status = msg.clone();
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
                 Ok(msg)
             }
             Err(err) => {
@@ -1256,7 +1536,7 @@ impl AndroidOToolkit {
                     &body,
                 );
                 self.last_status = "Emulator launch failed".into();
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
                 Err(err.into())
             }
         }
@@ -1502,7 +1782,7 @@ impl AndroidOToolkit {
             &settings.logcat_default_level,
         )?;
         self.last_status = msg.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -1515,7 +1795,7 @@ impl AndroidOToolkit {
         self.push_logcat_context(ctx, None);
         let msg = "Opened Android Logcat panel".to_owned();
         self.last_status = msg.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -1607,7 +1887,7 @@ impl AndroidOToolkit {
         self.push_files_state(ctx, None);
         let msg = "Opened Android Device Files".to_owned();
         self.last_status = msg.clone();
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
         Ok(msg)
     }
 
@@ -1797,7 +2077,7 @@ impl AndroidOToolkit {
         match id {
             "adb.quick-menu" => self.cmd_quick_menu(ctx),
             "devices.refresh" => self.refresh_devices(Some(ctx)),
-            "devices.select" => self.cmd_select_device(Some(ctx)),
+            "devices.select" => self.cmd_select_device(Some(ctx), arg),
             "emulator.launch" => self.cmd_launch_emulator(Some(ctx)),
             "wifi.connect-usb" => self.cmd_wifi_connect_usb(None, Some(ctx)),
             "wifi.pair" => self.cmd_wifi_pair(Some(ctx)),
@@ -2629,7 +2909,7 @@ impl AndroidOToolkit {
                 );
             }
         }
-        host::refresh_view(VIEW_DEVICES);
+        self.sync_devices_view();
     }
 }
 
@@ -2941,6 +3221,186 @@ fn deliver_converted_file(
     }
 }
 
+fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
+    if input.len() <= max_bytes {
+        return input.to_owned();
+    }
+    let ellipsis = "…";
+    if max_bytes <= ellipsis.len() {
+        return String::new();
+    }
+    let limit = max_bytes - ellipsis.len();
+    let mut end = 0;
+    for (idx, ch) in input.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > limit {
+            break;
+        }
+        end = next;
+    }
+    format!("{}{}", &input[..end], ellipsis)
+}
+
+fn device_state_badge(state: &DeviceState) -> &'static str {
+    match state {
+        DeviceState::Device => "",
+        DeviceState::Unauthorized => " [Unauthorized]",
+        DeviceState::Offline => " [Offline]",
+        DeviceState::Recovery => " [Recovery]",
+        DeviceState::NoPermissions => " [No Permissions]",
+        DeviceState::Unknown(_) => " [Unknown]",
+    }
+}
+
+/// Builds the Status Bar item and native dropdown menu for the active Android device.
+pub fn build_device_status_bar(
+    devices_loaded: bool,
+    env_error: Option<&OToolkitError>,
+    devices: &[Device],
+    active_serial: Option<&str>,
+) -> (StatusItem, Vec<StatusMenuEntry>) {
+    let online_count = devices.iter().filter(|d| d.state.is_online()).count();
+    let active_device = active_serial.and_then(|s| devices.iter().find(|d| d.serial == s));
+
+    let (raw_text, raw_tooltip) = if let Some(err) = env_error {
+        (
+            "⚠ ADB Unavailable".to_owned(),
+            format!("Android OToolkit — {err}. Click to retry or configure ADB."),
+        )
+    } else if devices_loaded {
+        if let Some(dev) = active_device {
+            if dev.state.is_online() {
+                (
+                    format!("📱 {} · {}", dev.display_name(), dev.transport_label()),
+                    format!(
+                        "Android Active Device: {} ({}) · {} ({} online) — Click to switch",
+                        dev.display_name(),
+                        dev.serial,
+                        dev.transport_label(),
+                        online_count
+                    ),
+                )
+            } else {
+                (
+                    format!("⚠ {}{}", dev.display_name(), device_state_badge(&dev.state)),
+                    format!(
+                        "Android Device {} ({}) is {:?} — Click to switch or refresh",
+                        dev.display_name(),
+                        dev.serial,
+                        dev.state
+                    ),
+                )
+            }
+        } else if online_count > 0 {
+            (
+                format!("📱 {online_count} Device(s) — Select"),
+                format!(
+                    "Android OToolkit — {online_count} online device(s) connected. Click to choose active device."
+                ),
+            )
+        } else if !devices.is_empty() {
+            (
+                format!("⚠ {} Device(s) Offline", devices.len()),
+                "Android OToolkit — Connected device(s) are offline or unauthorized. Click to refresh."
+                    .to_owned(),
+            )
+        } else {
+            (
+                "📱 No Android Device".to_owned(),
+                "Android OToolkit — No Android device connected. Click to refresh, connect Wi-Fi, or launch AVD."
+                    .to_owned(),
+            )
+        }
+    } else if let Some(serial) = active_serial {
+        (
+            format!("📱 {serial}"),
+            format!("Android OToolkit — Last active device {serial}. Click to refresh or switch."),
+        )
+    } else {
+        (
+            "📱 Android: Click to detect".to_owned(),
+            "Android OToolkit — Click to detect or switch Android devices.".to_owned(),
+        )
+    };
+
+    let item = StatusItem {
+        text: truncate_utf8_bytes(&raw_text, 128),
+        tooltip: Some(truncate_utf8_bytes(&raw_tooltip, 1024)),
+        command: Some("devices.select".to_owned()),
+    };
+
+    let mut menu = Vec::new();
+    let header = if devices_loaded {
+        format!("Android Devices ({online_count} online)")
+    } else {
+        "Android Devices".to_owned()
+    };
+    menu.push(StatusMenuEntry::Header(header));
+
+    if devices.is_empty() {
+        if !devices_loaded {
+            menu.push(
+                StatusMenuEntry::action("↻ Detect Connected Devices…", "devices.refresh")
+                    .with_description("adb devices -l"),
+            );
+        } else {
+            menu.push(StatusMenuEntry::Header("No devices connected".to_owned()));
+        }
+    } else {
+        for d in devices {
+            let is_active = active_serial == Some(d.serial.as_str());
+            let prefix = if is_active { "✓ " } else { "  " };
+            let badge = device_state_badge(&d.state);
+            let label = format!("{prefix}{}{badge}", d.display_name());
+            let desc = format!("{} · {}", d.transport_label(), d.serial);
+            menu.push(
+                StatusMenuEntry::action(label, "devices.select")
+                    .with_description(desc)
+                    .with_argument(&d.serial),
+            );
+        }
+    }
+
+    menu.push(StatusMenuEntry::Separator);
+    menu.push(StatusMenuEntry::Header("Quick Actions".to_owned()));
+    menu.push(
+        StatusMenuEntry::action("↻ Refresh Devices", "devices.refresh")
+            .with_description("adb devices -l"),
+    );
+    menu.push(
+        StatusMenuEntry::action("📱 Select Active Device…", "devices.select")
+            .with_description("Quick Pick"),
+    );
+    menu.push(StatusMenuEntry::action(
+        "▶ Launch AVD Emulator…",
+        "emulator.launch",
+    ));
+    menu.push(StatusMenuEntry::action(
+        "📡 Connect via Wi-Fi (USB → TCP/IP)",
+        "wifi.connect-usb",
+    ));
+    menu.push(StatusMenuEntry::action(
+        "🔗 Pair via Wi-Fi (Android 11+)",
+        "wifi.pair",
+    ));
+    menu.push(StatusMenuEntry::Separator);
+    menu.push(StatusMenuEntry::action(
+        "🔨 Build, Install & Run",
+        "app.build-and-run",
+    ));
+    menu.push(StatusMenuEntry::action("📜 Open Logcat", "device.logcat"));
+    menu.push(StatusMenuEntry::action(
+        "📂 Open Device Files",
+        "device.files",
+    ));
+    menu.push(StatusMenuEntry::action(
+        "⚡ ADB Idea Quick Menu…",
+        "adb.quick-menu",
+    ));
+
+    (item, menu)
+}
+
 impl Plugin for AndroidOToolkit {
     fn activate(&mut self, ctx: &Context) -> Result<(), Error> {
         self.granted_capabilities = ctx.capabilities.iter().cloned().collect();
@@ -2949,6 +3409,7 @@ impl Plugin for AndroidOToolkit {
         if let Some(serial) = &self.state.active_device_serial {
             self.expanded_nodes.insert(device_key(serial));
         }
+        self.sync_status_bar();
         Ok(())
     }
 
@@ -2966,6 +3427,7 @@ impl Plugin for AndroidOToolkit {
         for event in events {
             match event {
                 Event::FileOpened(path) => {
+                    self.try_auto_refresh_devices(Some(ctx));
                     self.auto_check_catalogs_for_path(path, false, ctx);
                     continue;
                 }
@@ -3007,7 +3469,7 @@ impl Plugin for AndroidOToolkit {
                     );
                     self.last_status = msg.clone();
                     host::notify(NotificationLevel::Warning, "Android OToolkit: Build Stopped", &msg);
-                    host::refresh_view(VIEW_DEVICES);
+                    self.sync_devices_view();
                     continue;
                 }
                 self.execute_deploy_pipeline(pipeline, ctx);
@@ -3039,7 +3501,7 @@ impl Plugin for AndroidOToolkit {
                 );
                 self.last_status = msg.clone();
                 host::notify(NotificationLevel::Warning, "Android OToolkit: Build Stopped", &msg);
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
                 continue;
             }
 
@@ -3155,13 +3617,16 @@ impl Views for AndroidOToolkit {
         }
 
         match event {
+            ViewEvent::Message(raw) => {
+                self.handle_devices_web_message(&raw, ctx)?;
+            }
             ViewEvent::Expand(key) => {
                 self.expanded_nodes.insert(key);
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
             }
             ViewEvent::Collapse(key) => {
                 self.expanded_nodes.remove(&key);
-                host::refresh_view(VIEW_DEVICES);
+                self.sync_devices_view();
             }
             ViewEvent::Button(id) => match id.as_str() {
                 BTN_REFRESH => {
@@ -3198,94 +3663,12 @@ impl Views for AndroidOToolkit {
                             self.set_active_device(&serial);
                         }
                     }
-                    TreeAction::DeviceAction { serial, action } => match action {
-                        DeviceActionKind::Activate => {
-                            validate_serial(&serial).map_err(Error::from)?;
-                            self.set_active_device(&serial);
-                        }
-                        DeviceActionKind::Scrcpy => {
-                            let _ = self.cmd_launch_scrcpy(Some(&serial), Some(ctx))?;
-                        }
-                        DeviceActionKind::LogcatApp => {
-                            let _ = self.cmd_open_logcat_preset(
-                                Some(&serial),
-                                LogcatPreset::AppOnly,
-                                Some(ctx),
-                            )?;
-                        }
-                        DeviceActionKind::LogcatAll => {
-                            let _ = self.cmd_open_logcat_preset(
-                                Some(&serial),
-                                LogcatPreset::All,
-                                Some(ctx),
-                            )?;
-                        }
-                        DeviceActionKind::Shell => {
-                            let _ = self.cmd_open_shell(Some(&serial), Some(ctx))?;
-                        }
-                        DeviceActionKind::Screenshot => {
-                            let _ = self.cmd_take_screenshot(Some(&serial), Some(ctx))?;
-                        }
-                        DeviceActionKind::Files => {
-                            let _ = self.cmd_open_device_files(Some(&serial), false, Some(ctx))?;
-                        }
-                        DeviceActionKind::WifiSwitch => {
-                            let _ = self.cmd_wifi_connect_usb(Some(&serial), Some(ctx))?;
-                        }
-                        DeviceActionKind::WifiDisconnect => {
-                            let _ = self.cmd_wifi_disconnect(&serial, Some(ctx))?;
-                        }
-                        DeviceActionKind::FixStatus => {
-                            if let Some(dev) = self.cached_devices.iter().find(|d| d.serial == serial)
-                                && matches!(dev.state, DeviceState::NoPermissions)
-                            {
-                                host::notify(
-                                    NotificationLevel::Warning,
-                                    "Android OToolkit: Linux USB Permissions",
-                                    "Install `android-udev-rules`, add your user to `plugdev`, then run `adb kill-server` and reconnect USB.",
-                                );
-                            }
-                            let _ = self.refresh_devices(Some(ctx))?;
-                        }
-                    },
-                    TreeAction::AppAction(app_act) => match app_act {
-                        AppActionKind::SwitchTarget => {
-                            let _ = self.cmd_configure_target(Some(ctx))?;
-                        }
-                        AppActionKind::BuildRun => {
-                            let _ = self.cmd_build_and_run(Some(ctx))?;
-                        }
-                        AppActionKind::Start => {
-                            let _ = self.cmd_app_start(Some(ctx))?;
-                        }
-                        AppActionKind::Restart => {
-                            let _ = self.cmd_app_restart(Some(ctx))?;
-                        }
-                        AppActionKind::ClearRestart => {
-                            let _ = self.cmd_app_clear_and_restart(Some(ctx))?;
-                        }
-                        AppActionKind::Clear => {
-                            let _ = self.cmd_app_clear_data(Some(ctx))?;
-                        }
-                        AppActionKind::Kill => {
-                            let _ = self.cmd_app_kill(Some(ctx))?;
-                        }
-                        AppActionKind::Uninstall => {
-                            let _ = self.cmd_app_uninstall(Some(ctx))?;
-                        }
-                        AppActionKind::Permissions => {
-                            let _ = self.cmd_app_permissions(Some(ctx))?;
-                        }
-                        AppActionKind::DeepLink => {
-                            let _ = self.cmd_app_deep_link(None, Some(ctx))?;
-                        }
-                        AppActionKind::LayoutBounds => {
-                            let _ = self.cmd_toggle_layout_bounds(Some(ctx))?;
-                        }
-                        AppActionKind::SandboxFiles => {
-                            let _ = self.cmd_open_device_files(None, true, Some(ctx))?;
-                        }
-                    },
+                    TreeAction::DeviceAction { serial, action } => {
+                        self.execute_device_action(&serial, action, ctx)?;
+                    }
+                    TreeAction::AppAction(app_act) => {
+                        self.execute_app_action(app_act, ctx)?;
+                    }
                     TreeAction::RecentWifi(idx) => {
                         let _ = self.cmd_wifi_reconnect_index(idx, Some(ctx))?;
                     }
@@ -5683,5 +6066,280 @@ okhttp = "com.squareup.okhttp3:okhttp:4.11.0"
             r.args.get(2).map(String::as_str) == Some("install")
                 && r.args.iter().any(|a| a.ends_with("app-debug.apk"))
         }));
+    }
+
+    #[test]
+    fn status_bar_syncs_active_device_and_switches_directly_from_dropdown_menu() {
+        let mock = MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/status-demo"));
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\nR58M1234 device model:Pixel_8\nemulator-5554 device model:sdk_gphone64_arm64\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "14\n".into(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        // On cold activation before ADB runs, status bar is immediately registered with dropdown menu.
+        let initial = mock
+            .status_items()
+            .get(STATUS_DEVICE_ID)
+            .cloned()
+            .expect("initial status item");
+        assert!(initial.text.contains("Click to detect"));
+        assert!(!mock.status_menu(STATUS_DEVICE_ID).is_empty());
+
+        // Refreshing with 2 online devices lists both in dropdown menu and prompts selection.
+        plugin
+            .run_command("devices.refresh", &inv, None)
+            .expect("refresh");
+        let after_refresh = mock
+            .status_items()
+            .get(STATUS_DEVICE_ID)
+            .cloned()
+            .expect("after refresh");
+        assert!(after_refresh.text.contains("2 Device(s)"));
+
+        let menu = mock.status_menu(STATUS_DEVICE_ID);
+        assert!(menu.iter().any(|e| matches!(
+            e,
+            StatusMenuEntry::Action { command, argument: Some(arg), .. }
+            if command == "devices.select" && arg == "R58M1234"
+        )));
+        assert!(menu.iter().any(|e| matches!(
+            e,
+            StatusMenuEntry::Action { command, argument: Some(arg), .. }
+            if command == "devices.select" && arg == "emulator-5554"
+        )));
+
+        // Clicking a device directly in the Status Bar dropdown passes its serial as `arg`.
+        let msg = plugin
+            .run_command("devices.select", &inv, Some("R58M1234"))
+            .expect("direct select")
+            .expect("msg");
+        assert!(msg.contains("R58M1234"));
+        let active_item = mock
+            .status_items()
+            .get(STATUS_DEVICE_ID)
+            .cloned()
+            .expect("active status item");
+        assert_eq!(active_item.text, "📱 Pixel 8 · USB");
+
+        // Clicking the other device switches cleanly to Emulator.
+        plugin
+            .run_command("devices.select", &inv, Some("emulator-5554"))
+            .expect("switch to emulator");
+        let emu_item = mock
+            .status_items()
+            .get(STATUS_DEVICE_ID)
+            .cloned()
+            .expect("emu status item");
+        assert_eq!(emu_item.text, "📱 sdk gphone64 arm64 · Emulator");
+    }
+
+    #[test]
+    fn main_toolbar_device_selector_handles_pick_and_empty_device_fallback() {
+        let mock = MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/toolbar-demo"));
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        // When 0 devices are connected, clicking mainToolbar `devices.select` still opens Quick Pick
+        // offering Refresh / Launch AVD / Wi-Fi instead of erroring out.
+        mock.answer_next_prompt(Some(&["__refresh__"]));
+        let out = plugin
+            .run_command("devices.select", &inv, None)
+            .expect("toolbar select fallback")
+            .expect("summary");
+        assert!(out.contains("0 device(s)"));
+        let item = mock
+            .status_items()
+            .get(STATUS_DEVICE_ID)
+            .cloned()
+            .expect("status item");
+        assert_eq!(item.text, "📱 No Android Device");
+    }
+
+    #[test]
+    fn file_opened_auto_detects_connected_device_for_status_bar_and_truncates_long_names() {
+        let mock = MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/auto-detect"));
+        mock.add_file("settings.gradle.kts", "include(\":app\")\n");
+        mock.add_file(
+            "app/build.gradle.kts",
+            "plugins { id(\"com.android.application\") }\nandroid { namespace = \"com.demo\" }\n",
+        );
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\n192.168.1.50:5555 device model:Pixel_9_Pro_XL\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "15\n".into(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        plugin.handle_events(
+            &[Event::FileOpened("/work/auto-detect/app/build.gradle.kts".into())],
+            &inv,
+        );
+        let item = mock
+            .status_items()
+            .get(STATUS_DEVICE_ID)
+            .cloned()
+            .expect("auto-detected status item");
+        assert_eq!(item.text, "📱 Pixel 9 Pro XL · Wi-Fi");
+
+        // Verify UTF-8 byte cap <= 128 bytes for very long model names.
+        let long_model = "超长设备名称".repeat(20);
+        let long_dev = Device {
+            serial: "USB123".into(),
+            state: DeviceState::Device,
+            transport: DeviceTransport::Usb,
+            model: Some(long_model),
+            product: None,
+            device_name: None,
+            transport_id: None,
+            android_version: None,
+        };
+        let (capped, _) = build_device_status_bar(true, None, &[long_dev], Some("USB123"));
+        assert!(capped.text.len() <= 128);
+        assert!(capped.text.ends_with('…'));
+    }
+
+    #[test]
+    fn devices_dashboard_webview_hydrates_switches_devices_and_dispatches_actions() {
+        let mock = MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/dashboard-demo"));
+        mock.add_file("settings.gradle.kts", "include(\":app\")\n");
+        mock.add_file(
+            "app/build.gradle.kts",
+            "plugins { id(\"com.android.application\") }\nandroid { namespace = \"com.demo.ui\"\n defaultConfig { applicationId = \"com.demo.ui\" } }\n",
+        );
+        mock.add_file(
+            "app/src/main/AndroidManifest.xml",
+            r#"<manifest package="com.demo.ui"><application><activity android:name=".MainActivity"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>"#,
+        );
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\nUSB-01 device model:Pixel_8\n192.168.1.9:5555 device model:Pixel_9\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            if args.iter().any(|a| a == "am") {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "Starting: Intent { cmp=com.demo.ui/.MainActivity }\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "15\n".into(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        // 1. WebView Ready triggers auto-refresh and posts DevicesHostToWebMsg::State
+        plugin
+            .handle(VIEW_DEVICES, ViewEvent::Message(r#"{"type":"ready"}"#.into()), &inv)
+            .expect("ready");
+        let last_state: DevicesHostToWebMsg = mock
+            .view_messages()
+            .into_iter()
+            .filter(|(v, _)| v == VIEW_DEVICES)
+            .filter_map(|(_, raw)| serde_json::from_str::<DevicesHostToWebMsg>(&raw).ok())
+            .next_back()
+            .expect("dashboard state message");
+        match last_state {
+            DevicesHostToWebMsg::State {
+                devices_loaded,
+                devices,
+                app,
+                ..
+            } => {
+                assert!(devices_loaded);
+                assert_eq!(devices.len(), 2);
+                assert_eq!(app.as_ref().map(|a| a.application_id.as_str()), Some("com.demo.ui"));
+            }
+            other => panic!("expected State, got {other:?}"),
+        }
+
+        // 2. Selecting a device card updates active serial in both dashboard and status bar
+        plugin
+            .handle(
+                VIEW_DEVICES,
+                ViewEvent::Message(r#"{"type":"selectDevice","serial":"192.168.1.9:5555"}"#.into()),
+                &inv,
+            )
+            .expect("select device");
+        assert_eq!(
+            plugin.state.active_device_serial.as_deref(),
+            Some("192.168.1.9:5555")
+        );
+        assert_eq!(
+            mock.status_items().get(STATUS_DEVICE_ID).map(|s| s.text.as_str()),
+            Some("📱 Pixel 9 · Wi-Fi")
+        );
+
+        // 3. Clicking Start App tile dispatches adb am start cleanly
+        plugin
+            .handle(
+                VIEW_DEVICES,
+                ViewEvent::Message(r#"{"type":"appAction","action":"start"}"#.into()),
+                &inv,
+            )
+            .expect("start app");
+        assert!(mock.process_runs().iter().any(|r| r.args.iter().any(|a| a == "am")));
     }
 }
