@@ -1,96 +1,115 @@
 # OpenIDEA Android OToolkit
 
-All-in-one Android device debugging & workflow plugin for **OpenIDEA** — bringing Device Center, ADB Wi-Fi, ADB Idea actions, binary-safe screenshots, native Logcat, and Scrcpy screen mirroring directly into your IDE without switching windows.
+**English** | [简体中文](./README.zh-CN.md)
+
+> [!NOTE]
+> **Status: Active Development (WIP) · Built with AI**  
+> This project is still under active development and is built with AI assistance. Features, UI layouts, and settings may evolve rapidly — feedback and issues are welcome.
+
+All-in-one Android development, device debugging, and power-tools plugin for **OpenIDEA** — bringing a modern card-based Device Dashboard, real-time Status Bar & Toolbar device switcher, ADB Wi-Fi, ADB Idea actions, WebView Logcat, Device File Explorer (with `run-as` App Sandbox), Binary APK Analyzer, Android `R.*`/`@res` navigation & inline Color Picker, Gradle Version Catalog upgrades, VectorDrawable live preview, AVD Emulator launcher, and Scrcpy mirroring directly into your IDE.
 
 - **Plugin ID**: `owliao.android-otoolkit`
-- **Version**: `0.5.0` (M5 Android Power Tools Release)
-- **Target Runtime**: OpenIDEA `^1.16` (`wasm32-wasip2`, zero-blocking UI)
+- **Version**: `0.5.0`
+- **Author**: `owliao <owliao@outlook.com>`
+- **Target Runtime**: OpenIDEA `^1.16` (`wasm32-wasip2`, zero-blocking UI, zero-bundler WebViews)
 
 ---
 
-## Features (`v0.5.0`)
+## Screenshots
 
-- **🧭 Android Resource Navigation & Inline Color Picker (`R.*` / `@res` + `colors.xml`, M5)**
-  - Fast, generation-cached workspace resource indexing across `res/values*/*.xml`, `res/layout*/*.xml` (`@+id`), and file resources (`drawable`, `mipmap`, `layout`, `menu`, `xml`, `raw`, `anim`, `animator`, `font`, `navigation`).
-  - **Go to Definition, Hover, Inlay Hints & Completion** across Kotlin, Java, and XML for `R.<type>.<name>` and `@<type>/<name>`, including multi-locale string tables and cycle-safe `@color/` alias resolution.
-  - **Native Gutter Color Swatches & Color Picker** (`LanguageFeatures::colors`): live swatches on `#RGB`/`#ARGB`/`#RRGGBB`/`#AARRGGBB`, Compose `Color(0xAARRGGBB)`, `@color/*`, and `R.color.*` — editable hex literals preserve original format while symbolic references stay safely read-only.
-- **📂 Device File Explorer (`android.files`, M5)**
-  - Dedicated zero-bundler right-sidebar WebView (`web/files/`) supporting both standard device paths (`/sdcard`, `/sdcard/Download`, `/data/local/tmp`, etc.) and **Debug App Private Sandboxes (`run-as <package>`: `shared_prefs/`, `files/`, `databases/`, `cache/`)**.
-  - Pure-Rust Toybox/Busybox `ls -la` parser and Base64 decoder with breadcrumb navigation, quick-jump chips, filter, 1-click Pull & Open in OpenIDEA, Save As, Upload (with guaranteed `/data/local/tmp` relay cleanup), New Folder, and confirmation-gated Delete (hard-blocking protected root paths).
-- **📦 Binary APK Analyzer Custom Editor (`android.apk-analyzer`, M5)**
-  - Clicking any `*.apk` opens a zero-bundler visual analyzer tab powered by OpenIDEA's chunked `binary = true` `readRange` API (`O(Central Directory)` memory — parses 30–300+ MB APKs in milliseconds without loading the full archive).
-  - Shows APK vs uncompressed size breakdown by category (**DEX**, **Native `lib/<abi>` per ABI**, **Resources**, **Assets**, **META-INF**), **v1 / v2 / v3 / v3.1** signature scheme detection (`APK Sig Block 42`), searchable/sortable file explorer, pure-JS binary `AndroidManifest.xml` (`AXML`) decoder (package, version, SDK, debuggable, permissions, components, copyable XML), and a **1-click Install on Device** button.
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <strong>Device Dashboard Sidebar</strong><br/>
+      <sub>Multi-device cards, active switcher, Build &amp; Run CTA &amp; ADB Idea grids</sub><br/><br/>
+      <img src="./docs/screenshots/devices-dashboard.png" alt="Android OToolkit Device Dashboard" width="320" />
+    </td>
+    <td align="center" valign="top" width="50%">
+      <strong>Device File Explorer (with <code>run-as</code> Sandbox)</strong><br/>
+      <sub>Standard <code>/sdcard</code> paths &amp; debug app private sandbox browsing</sub><br/><br/>
+      <img src="./docs/screenshots/device-file-explorer.png" alt="Device File Explorer" width="320" />
+    </td>
+  </tr>
+</table>
 
-- **📦 Gradle Version Catalog (`libs.versions.toml`) Intelligence & 1-Click Upgrades (M4)**
-  - **Go to Definition & Hover**: Jump from `libs.*`, `libs.plugins.*`, `libs.bundles.*`, and `libs.versions.*` in `build.gradle(.kts)` directly to `gradle/libs.versions.toml` (plus custom `versionCatalogs` in `settings.gradle(.kts)`), and jump inside `*.versions.toml` across `version.ref` and `[bundles]` members.
-  - **Smart Gradle DSL & Catalog Completion**: Context-aware snippets inside `dependencies { }` (`implementation($1)$0`, `testImplementation($1)$0`, `ksp($1)$0`, etc.) and `plugins { }` (`alias($1)$0`, `id("$1")$0`), pre-dot and segment-aligned multi-dot catalog completion with automatic closing `)`, plus `version.ref` / `[bundles]` completion inside TOML.
-  - **Automatic Update Hints & 1-Click Version Upgrade**: Silently checks Google Maven, Maven Central, and Gradle Plugin Portal on file open/save (optional `events` + `net:*`), surfacing latest stable versions via inline **Inlay Hints**, clickable **`↑ Update to <latest>` CodeLenses**, and **Hover / `Alt+Enter` Quick Fixes** that update `libs.versions.toml` in place (with editor Undo support).
-- **🎨 Android `VectorDrawable` Live Preview & Bidirectional SVG Converter (M4)**
-  - Split Custom Editor (`web/vector/`, zero-bundler Vanilla HTML/CSS/JS) opens automatically beside `ic_*.xml` / `vd_*.xml` / `vec_*.xml` (and via `Open With` for any `*.xml`), rendering `<vector>`, `<group>` transforms, `<path>`, `<clip-path>`, `trimPath*`, `#AARRGGBB`, and `<gradient>` in real time with zoom/pan, grid, checkerboard/light/dark backgrounds, and tint preview.
-  - Bidirectional conversion between SVG and Android `VectorDrawable` XML via toolbar buttons or Project View right-click menu (`vector.svg-to-xml` / `vector.xml-to-svg`), with automatic Android resource name sanitization and temporary-tab fallback when `project.write` is ungranted.
+### Binary APK Analyzer (`*.apk`)
+![Binary APK Analyzer](./docs/screenshots/apk-analyzer.png)
 
-- **🪵 Persistent Professional WebView Logcat (`android.logcat`, M3)**
-  - Dedicated bottom tool window (`web/logcat/`, zero-bundler pure Vanilla HTML/CSS/JS) bound to OpenIDEA CSS Design Tokens (dark/light theme adaptive).
-  - Defaults to the active device and active project package (`package:mine`), with inline **Start App** button to launch and auto-attach PID when stopped.
-  - Color-coded `3px` level gutter bars + `V/D/I/W/E/F` badges + soft `W/E/F` row tint, `RingBuffer(maxLines)` (`android.logcat.maxLines`, default `10,000`) + `100ms` throttled `24px` virtual scroll, and immediate `pty-ack` flow control (`adb logcat -v threadtime -T 200`).
-  - Unified structured query (`tag:`, `-tag:`, `level:`, `pid:`, `/regex/`, keywords + `Cc`), Pause auto-scroll, Clear view / Clear device (`adb logcat -c`), `.log` export via native save dialog, and **1-click Kotlin/Java stacktrace jump-to-source** (including `$inner`/Lambda classes).
-- **📱 AVD Emulator Discovery & Managed Launch (`emulator.launch`, M3)**
-  - Uses optional `process:emulator` capability to discover local AVDs (`emulator -list-avds`) and launch them in keyed OpenIDEA Terminal tabs (prevents duplicate AVD boots; closing tab stops cleanly; graceful degradation if `emulator` is missing or ungranted).
-- **🔨 Lightweight Gradle Build & Run (M2)**
-  - Static Groovy & Kotlin DSL parsing (`settings.gradle(.kts)`, `build.gradle(.kts)`, multi-dimension `flavorDimensions`, `AndroidManifest.xml`) registers native OpenIDEA **Run Configurations** (`Android: app (debug)`, `Android: app (freeDebug)`, etc.) alongside the 1-click **`Android: Build, Install & Run (Gradle)`** action.
-  - Chained `run-exited` / `terminal-exited` deploy pipeline with per-module `pending_deploys` deduplication (re-triggering ignores stale builds; failed builds abort before install).
-  - 4-tier APK locator (`custom_apk_path` override → AGP `output-metadata.json` → filtered fallback scan excluding `androidTest`/`-unsigned.apk` → interactive picker).
-  - Automatic `adb install -r -t` inside `host::begin_task` (60s budget) with one-click recovery for **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`** (uninstall & reinstall) and **`INSTALL_FAILED_VERSION_DOWNGRADE`** (`-d` or uninstall & reinstall), followed by automatic launch (`am start` + `monkey` fallback).
-- **📦 Right-Click `.apk` Installation (M2)**
-  - Right-click any `.apk` in the Project View (**`Android: Install APK on Device`**) — or invoke from Command Palette with the native file picker — to install directly onto the active device with full conflict recovery.
-- **🪵 Color-Coded Real-Time Logcat (M2)**
-  - Managed OpenIDEA Terminal sessions (`adb logcat -v color,threadtime -T 200`) with native ANSI level coloring (`V`/`D` blue/`I` green/`W` yellow/`E·F` red) and zero zombie `adb` processes.
-  - Defaults to filtering the active Android package (`pidof -s <pkg>`), with one-click **Start & Attach Logcat** when the app is not yet running, plus **All** (honoring `android.logcat.defaultLevel`), **Errors Only (`*:E`)**, and **Crash Buffer (`-b crash`)** presets.
+### Persistent WebView Logcat (`package:mine` + Clickable Stacktraces)
+![Android WebView Logcat](./docs/screenshots/webview-logcat.png)
 
-- **📱 Zero-Blocking Device Center (`android.devices`)**
-  - Lists connected **USB**, **Wi-Fi**, and **Emulator** devices with model, Android version, transport badge, and authorization status.
-  - Smart 4-branch `resolve_active_device()`: reuses online active device → auto-selects when exactly 1 device is online → prompts picker when `≥ 2` devices are online → surfaces actionable diagnostics (`unauthorized`, Linux `no permissions`, `offline`, or missing `adb`).
-  - Persists active device, per-project target overrides, recent Wi-Fi endpoints (LRU 8), and recent Deep Links (LRU 10) across WASM idle restarts.
-- **📶 ADB Wi-Fi Wireless Debugging**
-  - **USB → TCP/IP 5555**: auto-detects device WLAN IP (`ip route` with `wlan0` fallback), enables `tcpip 5555`, connects wirelessly, and switches active device so you can safely unplug USB.
-  - **Android 11+ Pairing (`adb pair`)**: guided pairing IP:Port + 6-digit pairing code + connect flow.
-  - One-click reconnect from **Recent Wi-Fi** and Wi-Fi disconnect per device.
-- **⚡ ADB Idea Quick Actions**
-  - Single-shortcut **`Android: ADB Idea Quick Menu`** (`adb.quick-menu`) and sidebar actions:
-    - Start App (`am start` with automatic `monkey` launcher fallback when Activity is missing)
-    - Restart App / Force Stop
-    - Clear App Data / Clear Data & Restart
-    - Uninstall App (treats `Unknown package` as a non-fatal notice)
-    - Manage Runtime Permissions (parsed from `AndroidManifest.xml` or manual input → Grant / Revoke)
-    - Send Deep Link / Intent URI (strict validation + POSIX single-quote escaping + per-project LRU history)
-    - Toggle Layout Bounds (`debug.layout` + immediate `service call activity 1599295570` refresh)
-    - Configure Target Package / Activity (select parsed Gradle module/variant or set manual `AppTargetOverride`)
-- **📷 Binary-Safe Screenshot, ADB Shell & Native Logcat**
-  - **Screenshot**: device temp relay (`screencap -p /data/local/tmp/openidea_cap.png` → `pull` → unconditional `rm -f` cleanup) and automatic preview open.
-  - **ADB Shell**: interactive `adb -s <serial> shell` in a managed OpenIDEA Terminal tab.
-  - **Logcat**: ANSI-colored OpenIDEA Terminal session (`adb logcat -v color,threadtime -T 200`) defaulting to the active package's PID (with 1-click Start & Attach when stopped), plus `All`, `Errors Only (*:E)`, and `Crash Buffer (-b crash)` presets.
-- **🖥 Scrcpy Screen Mirroring (Optional)**
-  - Launches `scrcpy` in a per-device OpenIDEA Terminal tab (closing the tab terminates `scrcpy` cleanly) with configurable `maxSize`, `bitRate`, `stayAwake`, `turnScreenOff`, and `alwaysOnTop`.
-  - Gracefully degrades with installation guidance when `scrcpy` is not installed or `optional:process:scrcpy` is not granted.
+### VectorDrawable Live Preview & SVG Converter
+![VectorDrawable Live Preview](./docs/screenshots/vector-preview.png)
 
 ---
 
-## Requirements & Minimal Permissions
+## Highlights & Features
+
+### 1. Modern Device Dashboard, Status Bar Switcher & Custom Icons
+- **Card-Based Sidebar Dashboard (`android.devices`)**: Theme-adaptive (Dark & Light) WebView control panel with monochrome vector SVG icons, automatic device detection on open, active-device card highlighting, symmetric **3×2 quick tool tiles** (`Scrcpy`, `Logcat`, `All Logs`, `Files`, `Shell`, `Shot`), Target App identity card, full-width **`Build, Install & Run`** CTA, structured ADB Idea lifecycle/tool grids, and collapsible Recent Wi-Fi / Deep Link shortcuts.
+- **Live Status Bar Device Indicator & Dropdown Menu**: Always-visible bottom status bar indicator (e.g. `📱 Pixel 8 · USB`, `📱 Pixel 9 · Wi-Fi`, `📱 No Android Device`) that auto-detects devices on project open and opens a native dropdown menu for **1-click device switching**, refresh, Wi-Fi connect/pair, AVD launch, Build & Run, Logcat, and Device Files.
+- **Top Toolbar Quick Device Switcher (`mainToolbar`)**: Native smartphone icon beside the Run bar for instant Quick Pick device switching (with fallback actions to launch an AVD or connect via Wi-Fi when unplugged).
+- **Custom Theme-Aware SVG Icon Set**: Dedicated Android OToolkit badge (`icon.svg` / `icon-dark.svg`) plus auto-tinting monochrome SVG icons for `Android OToolkit`, `Android Logcat`, `Device Files`, and the top toolbar switcher.
+
+### 2. Android Resource Navigation & Inline Color Picker (`R.*` / `@res` + `colors.xml`)
+- Generation-cached workspace resource index covering `res/values*/*.xml`, `res/layout*/*.xml` (`@+id`), and file resources (`drawable`, `mipmap`, `layout`, `menu`, `xml`, `raw`, `anim`, `animator`, `font`, `navigation`).
+- **Go to Definition, Hover, Inlay Hints & Completion** across Kotlin, Java, and XML for `R.<type>.<name>` and `@<type>/<name>`, including multi-locale string previews and cycle-safe `@color/` alias resolution.
+- **Native Gutter Color Swatches & Color Picker** (`LanguageFeatures::colors`): live swatches on `#RGB`/`#ARGB`/`#RRGGBB`/`#AARRGGBB`, Compose `Color(0xAARRGGBB)`, `@color/*`, and `R.color.*` — editable hex literals preserve their original format while symbolic references remain safely read-only.
+
+### 3. Device File Explorer (`android.files`)
+- Zero-bundler right-sidebar WebView (`web/files/`) supporting both standard device storage (`/sdcard`, `/sdcard/Download`, `/data/local/tmp`, etc.) and **Debug App Private Sandboxes (`run-as <package>`: `shared_prefs/`, `files/`, `databases/`, `cache/`)**.
+- Pure-Rust Toybox/Busybox `ls -la` parser and Base64 decoder with breadcrumb navigation, quick-jump chips, search filter, 1-click Pull & Open in OpenIDEA, Save As, Upload (with guaranteed `/data/local/tmp` relay cleanup), New Folder, and confirmation-gated Delete (hard-blocking protected system roots).
+
+### 4. Binary APK Analyzer Custom Editor (`android.apk-analyzer`)
+- Clicking any `*.apk` opens a zero-bundler analyzer tab powered by OpenIDEA's chunked `binary = true` `readRange` API (`O(Central Directory)` memory — inspects 30–300+ MB APKs in milliseconds without reading the full archive).
+- Displays APK vs uncompressed size breakdown (**DEX**, **Native `lib/<abi>` per ABI**, **Resources**, **Assets**, **META-INF**), **v1 / v2 / v3 / v3.1** signature scheme detection (`APK Sig Block 42`), searchable/sortable file tree, pure-JS binary `AndroidManifest.xml` (`AXML`) decoder (package, version, SDK, debuggable, permissions, components, copyable XML), and **1-click Install on Device**.
+
+### 5. Gradle Version Catalog (`libs.versions.toml`) & 1-Click Upgrades
+- **Go to Definition & Hover**: Jump from `libs.*`, `libs.plugins.*`, `libs.bundles.*`, and `libs.versions.*` in `build.gradle(.kts)` to `gradle/libs.versions.toml` (and custom `versionCatalogs` in `settings.gradle(.kts)`), plus internal `version.ref` and `[bundles]` navigation inside TOML.
+- **Smart Completion**: Context-aware Gradle DSL snippets inside `dependencies { }` and `plugins { }`, segment-aligned multi-dot catalog completion, and `version.ref` / `[bundles]` completion in TOML.
+- **Silent Update Checks & 1-Click Upgrades**: Background checks against Google Maven, Maven Central, and Gradle Plugin Portal on file open/save (optional `events` + `net:*`), surfacing latest stable versions via inline **Inlay Hints**, clickable **`↑ Update to <latest>` CodeLenses**, and **Hover / `Alt+Enter` Quick Fixes** (with native Undo support).
+
+### 6. Android `VectorDrawable` Live Preview & Bidirectional SVG Converter
+- Split Custom Editor (`web/vector/`) opens automatically beside `ic_*.xml` / `vd_*.xml` / `vec_*.xml` (or via `Open With` on any `*.xml`), rendering `<vector>`, `<group>` transforms, `<path>`, `<clip-path>`, `trimPath*`, `#AARRGGBB`, and `<gradient>` live with zoom/pan, grid, light/dark/checkerboard backgrounds, and tint preview.
+- Bidirectional SVG ↔ Android `VectorDrawable` XML conversion via toolbar buttons or Project View context menu (`vector.svg-to-xml` / `vector.xml-to-svg`).
+
+### 7. Persistent WebView Logcat (`android.logcat`)
+- Dedicated bottom tool window (`web/logcat/`) bound to OpenIDEA theme tokens, defaulting to the active device and active project package (`package:mine`), with an inline **Start App** button to launch and auto-attach PID when stopped.
+- Color-coded `3px` level gutter bars + `V/D/I/W/E/F` badges, `RingBuffer(maxLines)` (`android.logcat.maxLines`, default `10,000`) + `100ms` throttled virtual scroll, structured query (`tag:`, `-tag:`, `level:`, `pid:`, `/regex/`, keywords + `Cc`), pause/clear/export `.log`, and **1-click Kotlin/Java stacktrace jump-to-source**.
+
+### 8. Lightweight Gradle Build & Run, APK Install, ADB Idea, Wi-Fi ADB, AVD & Scrcpy
+- **Gradle Build & Run**: Static Groovy & Kotlin DSL parsing registers native OpenIDEA **Run Configurations** (`Android: app (debug)`, multi-dimension flavor variants) alongside **`Android: Build, Install & Run (Gradle)`**, chained with automatic 4-tier APK resolution, `adb install -r -t` conflict recovery (`INSTALL_FAILED_UPDATE_INCOMPATIBLE` / `VERSION_DOWNGRADE`), and app launch.
+- **Right-Click `.apk` Install**: Right-click any `.apk` in the Project View to install directly onto the active device.
+- **ADB Wi-Fi Debugging**: 1-click **USB → TCP/IP 5555** (auto-detects device WLAN IP), **Android 11+ Pairing (`adb pair`)**, recent Wi-Fi LRU reconnect, and per-device disconnect.
+- **ADB Idea Quick Menu (`adb.quick-menu`)**: Start App (with `monkey` fallback), Restart, Kill, Clear Data, Clear Data & Restart, Uninstall, Manage Runtime Permissions, Send Deep Link (with per-project LRU history), Toggle Layout Bounds, and Configure Target Package / Activity.
+- **AVD Emulator, Binary-Safe Screenshot, ADB Shell & Scrcpy**: Discover and launch local AVDs (`emulator -list-avds`), capture binary-safe screenshots with automatic cleanup, open managed `adb shell` terminals, and launch configurable `scrcpy` screen mirroring.
+
+---
+
+## Installation
+
+1. Build or obtain the signed package `owliao.android-otoolkit-0.5.0.oiplugin` (or link the source directory during development via `openidea-plugin link .`).
+2. In OpenIDEA, open **Settings › Plugins › Install from Disk…** and select `owliao.android-otoolkit-0.5.0.oiplugin`.
+3. Grant the required capabilities (`project.read`, `storage`, `process:adb`), and optionally enable extra capabilities (`process:gradle`, `process:scrcpy`, `process:emulator`, `project.write`, `editor.read`/`editor.write`, `events`, `net:*`) as needed.
+
+---
+
+## Minimal Permissions Model
 
 Android OToolkit strictly follows the **principle of least privilege** and never requests shell capabilities (`process:sh`, `process:bash`, `process:cmd`, or `process:powershell`).
 
 | Capability | Level | Purpose |
 | :--- | :---: | :--- |
-| `project.read` | Required | Static scan of `settings.gradle(.kts)`, `build.gradle(.kts)`, and `AndroidManifest.xml` |
+| `project.read` | Required | Static scan of Gradle scripts, `AndroidManifest.xml`, `libs.versions.toml`, and `res/` |
 | `storage` | Required | Persist active device, per-project target overrides, and Wi-Fi / Deep Link LRU history |
-| `process:adb` | Required | Device discovery, Wi-Fi ADB, ADB Idea app actions, shell, screenshot, and Logcat |
+| `process:adb` | Required | Device discovery, Wi-Fi ADB, ADB Idea actions, File Explorer, Shell, Screenshot, and Logcat |
 | `process:scrcpy` | Optional | Launch Scrcpy screen mirroring in a managed Terminal tab |
-| `process:gradle` | Optional | Lightweight Gradle Build & Run (`Android: Build, Install & Run` and top-bar Run Configurations) |
+| `process:gradle` | Optional | Lightweight Gradle Build & Run and top-bar Run Configurations |
 | `process:emulator` | Optional | List local AVDs (`emulator -list-avds`) and launch emulators in managed Terminal tabs |
-| `project.write` | Optional | Save screenshots into custom `android.screenshotDir`, save converted SVG/VectorDrawable files, or write Version Catalog updates |
+| `project.write` | Optional | Save screenshots into custom `android.screenshotDir` or save converted SVG/VectorDrawable files |
 | `editor.read` / `editor.write` | Optional | Read open editor buffers and apply native Undo-able 1-click Version Catalog upgrades |
-| `events` | Optional | Observe `file-opened` / `file-saved` events to silently check Version Catalog updates in the background |
-| `net:dl.google.com` / `net:repo1.maven.org` / `net:plugins.gradle.org` | Optional | Query remote `maven-metadata.xml` for latest stable Android/Maven/Gradle plugin versions (gracefully skipped if ungranted or offline) |
+| `events` | Optional | Observe `file-opened` / `file-saved` events for silent Version Catalog update checks & device auto-detect |
+| `net:dl.google.com` / `net:repo1.maven.org` / `net:plugins.gradle.org` | Optional | Query remote `maven-metadata.xml` for latest stable dependency versions (gracefully skipped offline) |
 
 ---
 
@@ -144,20 +163,16 @@ Configure globally in OpenIDEA Settings or override per workspace in `.openidea/
 | `android.scrcpy.stayAwake` | `boolean` | `true` | Keep device awake while plugged in (`--stay-awake`) |
 | `android.screenshotDir` | `string` | `""` | Empty saves to plugin private directory; relative path saves inside project (requires `project.write`) |
 | `android.logcat.defaultLevel` | `string` | `"D"` | Default Logcat level (`V`/`D`/`I`/`W`/`E`) |
-| `android.logcat.maxLines` | `integer` | `10000` | WebView Logcat ring buffer capacity (M3) |
+| `android.logcat.maxLines` | `integer` | `10000` | WebView Logcat ring buffer capacity |
 
 ---
 
-## Platform & Remote Troubleshooting
+## Platform & Troubleshooting
 
-- **macOS (`no program was confirmed for adb` or `adb` not in GUI `PATH`)**:
-  - Add `~/Library/Android/sdk/platform-tools` to `~/.zprofile`, or open **Settings › Plugins › Android OToolkit › Permissions** and click **`Choose executable...`** to select `adb` directly (or run **`Reload Environment`** followed by **`Reset executable`**).
-- **Windows**:
-  - Ensure `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` is in `PATH` or bound in plugin permissions. All parsers normalize `\r\n` and `/` paths automatically.
-- **Linux (`no permissions`)**:
-  - Install `android-udev-rules`, add your user to the `plugdev` group, run `adb kill-server`, and reconnect USB.
-- **Remote Development (`openidea-server`)**:
-  - `process:adb` runs on the remote host (ideal for remote build servers or `adb -H`). `scrcpy` requires a local GUI display and cannot open a window on headless Linux hosts.
+- **macOS (`adb` not found in GUI `PATH`)**: Add `~/Library/Android/sdk/platform-tools` to `~/.zprofile`, or open **Settings › Plugins › Android OToolkit › Permissions** and click **Choose executable…** to bind `adb` directly.
+- **Windows**: Ensure `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` is in `PATH` or bound in plugin permissions. All parsers normalize `\r\n` and `/` paths automatically.
+- **Linux (`no permissions`)**: Install `android-udev-rules`, add your user to the `plugdev` group, run `adb kill-server`, and reconnect USB.
+- **After Reloading a Dev Plugin (Top Run Bar)**: If running a top-bar `Android: app (debug)` configuration right after clicking **Reload** in Plugins Settings shows *"the plugin that detected this configuration is no longer enabled"*, click **`⋮ › Reload Run Configurations`** on the Run bar (or launch via the sidebar **`Build, Install & Run`** button).
 
 ---
 
@@ -167,20 +182,22 @@ Configure globally in OpenIDEA Settings or override per workspace in `.openidea/
 # 1. Run native unit & MockHost integration tests
 cargo test
 
-# 2. Strict lint check
+# 2. Run APK Analyzer pure-JS parser tests
+node tests/apk_parser_test.mjs
+
+# 3. Strict lint check
 cargo clippy --all-targets -- -D warnings
 
-# 3. Validate OpenIDEA manifest & capabilities (zero warnings)
-openidea-plugin check
-
-# 4. Build optimized release WASM bundle
+# 4. Build optimized release WASM bundle & validate manifest/SVGs
 openidea-plugin build
+openidea-plugin check .
 
 # 5. Sign and package for release (keep publisher.key outside Git!)
 openidea-plugin keygen publisher.key
 openidea-plugin pack . --key publisher.key --publisher owliao
 ```
 
-## License
+## Author & License
 
-MIT
+- **Author**: owliao (`owliao@outlook.com`)
+- **License**: MIT
