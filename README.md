@@ -3,12 +3,23 @@
 All-in-one Android device debugging & workflow plugin for **OpenIDEA** — bringing Device Center, ADB Wi-Fi, ADB Idea actions, binary-safe screenshots, native Logcat, and Scrcpy screen mirroring directly into your IDE without switching windows.
 
 - **Plugin ID**: `owliao.android-otoolkit`
-- **Version**: `0.4.0` (M4 Android Ecosystem Extensions Release)
-- **Target Runtime**: OpenIDEA `^1.4` (`wasm32-wasip2`, zero-blocking UI)
+- **Version**: `0.5.0` (M5 Android Power Tools Release)
+- **Target Runtime**: OpenIDEA `^1.16` (`wasm32-wasip2`, zero-blocking UI)
 
 ---
 
-## Features (`v0.4.0`)
+## Features (`v0.5.0`)
+
+- **🧭 Android Resource Navigation & Inline Color Picker (`R.*` / `@res` + `colors.xml`, M5)**
+  - Fast, generation-cached workspace resource indexing across `res/values*/*.xml`, `res/layout*/*.xml` (`@+id`), and file resources (`drawable`, `mipmap`, `layout`, `menu`, `xml`, `raw`, `anim`, `animator`, `font`, `navigation`).
+  - **Go to Definition, Hover, Inlay Hints & Completion** across Kotlin, Java, and XML for `R.<type>.<name>` and `@<type>/<name>`, including multi-locale string tables and cycle-safe `@color/` alias resolution.
+  - **Native Gutter Color Swatches & Color Picker** (`LanguageFeatures::colors`): live swatches on `#RGB`/`#ARGB`/`#RRGGBB`/`#AARRGGBB`, Compose `Color(0xAARRGGBB)`, `@color/*`, and `R.color.*` — editable hex literals preserve original format while symbolic references stay safely read-only.
+- **📂 Device File Explorer (`android.files`, M5)**
+  - Dedicated zero-bundler right-sidebar WebView (`web/files/`) supporting both standard device paths (`/sdcard`, `/sdcard/Download`, `/data/local/tmp`, etc.) and **Debug App Private Sandboxes (`run-as <package>`: `shared_prefs/`, `files/`, `databases/`, `cache/`)**.
+  - Pure-Rust Toybox/Busybox `ls -la` parser and Base64 decoder with breadcrumb navigation, quick-jump chips, filter, 1-click Pull & Open in OpenIDEA, Save As, Upload (with guaranteed `/data/local/tmp` relay cleanup), New Folder, and confirmation-gated Delete (hard-blocking protected root paths).
+- **📦 Binary APK Analyzer Custom Editor (`android.apk-analyzer`, M5)**
+  - Clicking any `*.apk` opens a zero-bundler visual analyzer tab powered by OpenIDEA's chunked `binary = true` `readRange` API (`O(Central Directory)` memory — parses 30–300+ MB APKs in milliseconds without loading the full archive).
+  - Shows APK vs uncompressed size breakdown by category (**DEX**, **Native `lib/<abi>` per ABI**, **Resources**, **Assets**, **META-INF**), **v1 / v2 / v3 / v3.1** signature scheme detection (`APK Sig Block 42`), searchable/sortable file explorer, pure-JS binary `AndroidManifest.xml` (`AXML`) decoder (package, version, SDK, debuggable, permissions, components, copyable XML), and a **1-click Install on Device** button.
 
 - **📦 Gradle Version Catalog (`libs.versions.toml`) Intelligence & 1-Click Upgrades (M4)**
   - **Go to Definition & Hover**: Jump from `libs.*`, `libs.plugins.*`, `libs.bundles.*`, and `libs.versions.*` in `build.gradle(.kts)` directly to `gradle/libs.versions.toml` (plus custom `versionCatalogs` in `settings.gradle(.kts)`), and jump inside `*.versions.toml` across `version.ref` and `[bundles]` members.
@@ -109,6 +120,7 @@ Android OToolkit strictly follows the **principle of least privilege** and never
 | `device.logcat` | Android: Open Logcat |
 | `device.shell` | Android: Open ADB Shell |
 | `device.screenshot` | Android: Take Screenshot |
+| `device.files` | Android: Open Device File Explorer |
 | `vector.svg-to-xml` | Android: Convert SVG to VectorDrawable XML |
 | `vector.xml-to-svg` | Android: Convert VectorDrawable XML to SVG |
 | `catalog.check-updates` | Android: Refresh Version Catalog Updates |
