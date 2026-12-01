@@ -9,7 +9,7 @@
 All-in-one Android development, device debugging, and power-tools plugin for **OpenIDEA** — bringing a modern card-based Device Dashboard, real-time Status Bar & Toolbar device switcher, ADB Wi-Fi, ADB Idea actions, WebView Logcat, Device File Explorer (with `run-as` App Sandbox), Binary APK Analyzer, Android `R.*`/`@res` navigation & inline Color Picker, Gradle Version Catalog upgrades, VectorDrawable live preview, AVD Emulator launcher, and Scrcpy mirroring directly into your IDE.
 
 - **Plugin ID**: `owliao.android-otoolkit`
-- **Version**: `0.5.0`
+- **Version**: `0.5.1`
 - **Author**: `owliao <owliao@outlook.com>`
 - **Target Runtime**: OpenIDEA `^1.16` (`wasm32-wasip2`, zero-blocking UI, zero-bundler WebViews)
 
@@ -88,8 +88,8 @@ All-in-one Android development, device debugging, and power-tools plugin for **O
 
 ## Installation & Prerequisites
 
-1. Build or obtain the signed package `owliao.android-otoolkit-0.5.0.oiplugin` (or link the source directory during development via `openidea-plugin link .`).
-2. In OpenIDEA, open **Settings › Plugins › Install from Disk…** and select `owliao.android-otoolkit-0.5.0.oiplugin`.
+1. Build or obtain the signed package `owliao.android-otoolkit-0.5.1.oiplugin` (or link the source directory during development via `openidea-plugin link .`).
+2. In OpenIDEA, open **Settings › Plugins › Install from Disk…** and select `owliao.android-otoolkit-0.5.1.oiplugin`.
 3. Grant the required capabilities (`project.read`, `storage`, `process:adb`), and optionally enable extra capabilities (`process:gradle`, `process:scrcpy`, `process:emulator`, `project.write`, `editor.read`/`editor.write`, `events`, `net:*`) as needed.
 
 ### External CLI Dependencies (Not Auto-Downloaded)

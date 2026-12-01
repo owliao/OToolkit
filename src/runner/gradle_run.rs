@@ -6,7 +6,8 @@ use crate::error::{OToolkitError, diagnose_host_error};
 use crate::models::{
     AndroidModule, AndroidProject, AppTargetOverride, BuildVariant, Device, PendingDeployPipeline,
 };
-use crate::project::extract_primary_apk_filename;
+use crate::project::parse_output_metadata;
+use crate::validation::validate_package_name;
 
 /// Static `[[contributes.runDetectors]]` ID declared in `plugin.toml` (M0 S-02 locked).
 pub const RUN_DETECTOR_GRADLE_ID: &str = "android-gradle";
@@ -197,6 +198,12 @@ pub fn rank_apk_candidates(paths: &[String], variant: &BuildVariant) -> Vec<Stri
     winners
 }
 
+struct LocatedApk {
+    apk_path: String,
+    /// Verified package identity extracted directly from AGP's matching `output-metadata.json`.
+    verified_package: Option<String>,
+}
+
 /// Locates the built APK for `(module_dir_rel, variant)` following the 4-tier spec priority:
 /// 1. `target_override.custom_apk_path` (if configured and exists).
 /// 2. `<module_dir>/build/outputs/apk/<flavors_camel>/<build_type>/output-metadata.json`.
@@ -208,10 +215,19 @@ pub fn find_built_apk(
     variant: &BuildVariant,
     target_override: Option<&AppTargetOverride>,
 ) -> Result<String, Error> {
+    locate_built_apk(project, module_dir_rel, variant, target_override).map(|loc| loc.apk_path)
+}
+
+fn locate_built_apk(
+    project: &Project,
+    module_dir_rel: &str,
+    variant: &BuildVariant,
+    target_override: Option<&AppTargetOverride>,
+) -> Result<LocatedApk, Error> {
     let root = project.root()?.trim().replace('\\', "/");
     let root_trimmed = root.trim_end_matches('/');
 
-    // Priority 1: Manual custom_apk_path override.
+    // Priority 1: Manual custom_apk_path override (unverified package identity).
     if let Some(custom) = target_override
         .and_then(|o| o.custom_apk_path.as_deref())
         .map(str::trim)
@@ -219,23 +235,40 @@ pub fn find_built_apk(
     {
         let norm = custom.replace('\\', "/");
         if project.exists(&norm).unwrap_or(false) {
-            return Ok(resolve_abs_path(root_trimmed, &norm));
+            return Ok(LocatedApk {
+                apk_path: resolve_abs_path(root_trimmed, &norm),
+                verified_package: None,
+            });
         }
     }
 
-    // Priority 2: Standard AGP output-metadata.json.
+    // Priority 2: Standard AGP output-metadata.json (carries AGP-verified applicationId for this APK).
     let meta_dir_rel = expected_metadata_rel_dir(module_dir_rel, variant);
     let meta_file_rel = format!("{meta_dir_rel}/output-metadata.json");
     if let Ok(meta_json) = project.read_file(&meta_file_rel)
-        && let Some(apk_name) = extract_primary_apk_filename(&meta_json)
+        && let Ok(meta) = parse_output_metadata(&meta_json)
+        && let Some(apk_name) = meta
+            .elements
+            .iter()
+            .map(|el| el.output_file.trim())
+            .find(|file| !file.is_empty())
     {
-        let candidate_rel = format!("{meta_dir_rel}/{}", apk_name.trim().replace('\\', "/"));
+        let candidate_rel = format!("{meta_dir_rel}/{}", apk_name.replace('\\', "/"));
         if project.exists(&candidate_rel).unwrap_or(false) {
-            return Ok(resolve_abs_path(root_trimmed, &candidate_rel));
+            let verified_package = meta
+                .application_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|pkg| validate_package_name(pkg).ok().map(ToOwned::to_owned));
+            return Ok(LocatedApk {
+                apk_path: resolve_abs_path(root_trimmed, &candidate_rel),
+                verified_package,
+            });
         }
     }
 
-    // Priority 3: Fallback scan under <module_dir>/build/outputs/apk/**/*.apk.
+    // Priority 3: Fallback scan under <module_dir>/build/outputs/apk/**/*.apk (unverified package).
     let apk_root_rel = {
         let clean = module_dir_rel.trim().replace('\\', "/");
         let clean = clean.trim_matches('/');
@@ -254,7 +287,10 @@ pub fn find_built_apk(
             searched_dir: format!("{root_trimmed}/{apk_root_rel}"),
         }
         .into()),
-        1 => Ok(resolve_abs_path(root_trimmed, &candidates[0])),
+        1 => Ok(LocatedApk {
+            apk_path: resolve_abs_path(root_trimmed, &candidates[0]),
+            verified_package: None,
+        }),
         _ => {
             let items: Vec<PickItem> = candidates
                 .iter()
@@ -265,7 +301,10 @@ pub fn find_built_apk(
                 })
                 .collect();
             match host::pick("Select Built APK to Install", &items)? {
-                Some(chosen) => Ok(chosen),
+                Some(chosen) => Ok(LocatedApk {
+                    apk_path: chosen,
+                    verified_package: None,
+                }),
                 None => Err(Error::Cancelled),
             }
         }
@@ -322,20 +361,29 @@ pub fn deploy_built_apk(
     pipeline: &PendingDeployPipeline,
     target_override: Option<&AppTargetOverride>,
 ) -> Result<String, Error> {
-    let apk_path = find_built_apk(
+    let located = locate_built_apk(
         project,
         &pipeline.module_dir_rel,
         &pipeline.variant,
         target_override,
     )?;
 
-    let app_id = target_override
-        .and_then(|o| o.application_id.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let app_id = located
+        .verified_package
+        .as_deref()
+        .or_else(|| {
+            target_override
+                .and_then(|o| o.application_id.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
         .or(pipeline.variant.application_id.as_deref());
 
-    let install_res = actions::install_apk_with_recovery(&pipeline.device_serial, &apk_path, app_id)?;
+    let install_res = actions::install_apk_with_recovery(
+        &pipeline.device_serial,
+        &located.apk_path,
+        located.verified_package.as_deref(),
+    )?;
 
     let launch_summary = if let Some(pkg) = app_id {
         let launch = actions::start_app(

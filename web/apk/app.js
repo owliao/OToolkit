@@ -383,7 +383,11 @@
     if (!openidea || typeof openidea.postMessage !== "function") return;
     els.btnInstall.disabled = true;
     showBanner("info", "Installing APK onto active Android device...");
-    openidea.postMessage(JSON.stringify({ type: "installApk" }));
+    const packageName =
+      currentReport && currentReport.manifest && currentReport.manifest.packageName
+        ? currentReport.manifest.packageName
+        : null;
+    openidea.postMessage(JSON.stringify({ type: "installApk", packageName }));
   });
 
   els.btnCopyXml.addEventListener("click", async () => {

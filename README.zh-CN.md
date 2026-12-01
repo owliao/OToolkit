@@ -9,7 +9,7 @@
 专为 **OpenIDEA** 打造的一站式 Android 开发与真机调试效率插件 —— 将现代卡片式设备面板、状态栏与顶部工具栏设备快捷切换、ADB Wi-Fi 无线调试、ADB Idea 常用指令、专业 WebView Logcat、设备文件浏览器（支持 `run-as` 应用私有沙盒）、二进制 APK 分析器、Android `R.*`/`@res` 资源跳转与内联取色器、Gradle Version Catalog 智能升级、VectorDrawable 实时预览、AVD 模拟器管理与 Scrcpy 投屏深度集成至 IDE 中。
 
 - **插件 ID**：`owliao.android-otoolkit`
-- **当前版本**：`0.5.0`
+- **当前版本**：`0.5.1`
 - **作者**：`owliao <owliao@outlook.com>`
 - **运行环境**：OpenIDEA `^1.16`（`wasm32-wasip2`，UI 零阻塞，WebView 零打包依赖）
 
@@ -88,8 +88,8 @@
 
 ## 安装与前置依赖
 
-1. 获取或本地打包签名归档 `owliao.android-otoolkit-0.5.0.oiplugin`（开发调试阶段也可在项目根目录运行 `openidea-plugin link .`）。
-2. 在 OpenIDEA 中打开 **Settings › Plugins › Install from Disk…** 选择 `owliao.android-otoolkit-0.5.0.oiplugin` 安装。
+1. 获取或本地打包签名归档 `owliao.android-otoolkit-0.5.1.oiplugin`（开发调试阶段也可在项目根目录运行 `openidea-plugin link .`）。
+2. 在 OpenIDEA 中打开 **Settings › Plugins › Install from Disk…** 选择 `owliao.android-otoolkit-0.5.1.oiplugin` 安装。
 3. 授予必需权限（`project.read`、`storage`、`process:adb`），并按需开启可选权限（`process:gradle`、`process:scrcpy`、`process:emulator`、`project.write`、`editor.read`/`editor.write`、`events`、`net:*`）。
 
 ### 外部命令行依赖说明（不会自动下载）

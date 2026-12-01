@@ -244,6 +244,48 @@ pub fn host_error_recovery(program: &'static str, raw_error: &str) -> Option<Rec
 
 /// Central ADB stderr/stdout diagnostic mapper (`.trellis/spec/rust-plugin/error-handling.md`).
 ///
+/// Extracts the conflicting Android package name directly from `adb install` failure output
+/// (`INSTALL_FAILED_UPDATE_INCOMPATIBLE` or `INSTALL_FAILED_VERSION_DOWNGRADE`), when present.
+///
+/// Only inspects the conflict detail segment following the error code (never file paths earlier
+/// in the output) and validates the extracted candidate with
+/// [`crate::validation::validate_package_name`].
+pub fn extract_conflicting_package(adb_output: &str) -> Option<String> {
+    let start_idx = adb_output
+        .find("INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+        .or_else(|| adb_output.find("INSTALL_FAILED_VERSION_DOWNGRADE"))?;
+    let after_code = &adb_output[start_idx..];
+    let detail = after_code
+        .split([']', '\n', '\r'])
+        .next()
+        .unwrap_or(after_code);
+    let lower = detail.to_ascii_lowercase();
+
+    const MARKERS: [&str; 3] = ["existing package ", "package ", "system app:"];
+    for marker in MARKERS {
+        let mut search_from = 0usize;
+        while let Some(rel) = lower[search_from..].find(marker) {
+            let abs = search_from + rel;
+            let boundary_ok = abs == 0
+                || (!lower.as_bytes()[abs - 1].is_ascii_alphanumeric()
+                    && lower.as_bytes()[abs - 1] != b'_');
+            let after_marker = abs + marker.len();
+            if boundary_ok
+                && let Some(raw_token) = detail[after_marker..].split_whitespace().next()
+            {
+                let trimmed = raw_token.trim_matches(|c: char| {
+                    matches!(c, '\'' | '"' | '`' | '(' | ')' | '[' | ']' | ',' | ';' | ':')
+                });
+                if let Ok(valid) = crate::validation::validate_package_name(trimmed) {
+                    return Some(valid.to_owned());
+                }
+            }
+            search_from = after_marker;
+        }
+    }
+    None
+}
+
 /// Inspects both `stderr` and `stdout` because `adb install`, `adb uninstall`, and `am start`
 /// frequently write `Failure [INSTALL_FAILED_*]` or `Unknown package` to `stdout`.
 pub fn diagnose_adb_output(
@@ -297,10 +339,12 @@ pub fn diagnose_adb_output(
 
     // 4. Signature mismatch on install
     if combined.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
-        let recovery = match (&ctx.serial, &ctx.package, &ctx.apk_path) {
+        let conflicting_pkg =
+            extract_conflicting_package(&combined).or_else(|| ctx.package.clone());
+        let recovery = match (&ctx.serial, conflicting_pkg, &ctx.apk_path) {
             (Some(s), Some(p), Some(a)) => Some(Box::new(RecoveryAction::UninstallAndReinstall {
                 serial: s.clone(),
-                package: p.clone(),
+                package: p,
                 apk_path: a.clone(),
             })),
             _ => None,
@@ -319,10 +363,12 @@ pub fn diagnose_adb_output(
 
     // 5. Version downgrade conflict
     if combined.contains("INSTALL_FAILED_VERSION_DOWNGRADE") {
-        let recovery = match (&ctx.serial, &ctx.package, &ctx.apk_path) {
+        let conflicting_pkg =
+            extract_conflicting_package(&combined).or_else(|| ctx.package.clone());
+        let recovery = match (&ctx.serial, conflicting_pkg, &ctx.apk_path) {
             (Some(s), Some(p), Some(a)) => Some(Box::new(RecoveryAction::DowngradeOrReinstall {
                 serial: s.clone(),
-                package: p.clone(),
+                package: p,
                 apk_path: a.clone(),
             })),
             _ => None,
@@ -516,6 +562,73 @@ mod tests {
             Some(&RecoveryAction::UninstallAndReinstall {
                 serial: "3A121FDH300012".into(),
                 package: "com.example.demo".into(),
+                apk_path: "/tmp/app-debug.apk".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn extracts_conflicting_package_from_adb_install_errors() {
+        assert_eq!(
+            extract_conflicting_package(
+                "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.external.tool signatures do not match newer version; ignoring!]"
+            ),
+            Some("com.external.tool".into())
+        );
+        assert_eq!(
+            extract_conflicting_package(
+                "adb: failed to install /tmp/package/com.wrong.dir/external-tool.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package com.external.tool signatures do not match previously installed version; ignoring!]"
+            ),
+            Some("com.external.tool".into())
+        );
+        assert_eq!(
+            extract_conflicting_package(
+                "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Reconcile failed: Package com.external.tool has no signatures that match those in shared user android.uid.shared]"
+            ),
+            Some("com.external.tool".into())
+        );
+        assert_eq!(
+            extract_conflicting_package(
+                "Failure [INSTALL_FAILED_VERSION_DOWNGRADE: System app: com.external.tool cannot be downgraded]"
+            ),
+            Some("com.external.tool".into())
+        );
+        assert_eq!(
+            extract_conflicting_package("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"),
+            None
+        );
+        assert_eq!(
+            extract_conflicting_package(
+                "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Signatures do not match]"
+            ),
+            None
+        );
+        assert_eq!(
+            extract_conflicting_package(
+                "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package -bad signatures do not match]"
+            ),
+            None
+        );
+        assert_eq!(
+            extract_conflicting_package(
+                "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: subpackage com.wrong.match]"
+            ),
+            None
+        );
+
+        // diagnose_adb_output must prefer the conflicting package from ADB over ctx.package.
+        let diag = diagnose_adb_output(
+            "install",
+            1,
+            "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.external.tool signatures do not match]",
+            "",
+            &sample_ctx(),
+        );
+        assert_eq!(
+            diag.recovery(),
+            Some(&RecoveryAction::UninstallAndReinstall {
+                serial: "3A121FDH300012".into(),
+                package: "com.external.tool".into(),
                 apk_path: "/tmp/app-debug.apk".into(),
             })
         );

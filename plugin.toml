@@ -1,6 +1,6 @@
 id = "owliao.android-otoolkit"
 name = "Android OToolkit"
-version = "0.5.0"
+version = "0.5.1"
 description = "All-in-one Android workflow for OpenIDEA: Device Center, ADB Wi-Fi, ADB Idea actions, Device File Explorer (with run-as sandbox), lightweight Gradle Run, WebView Logcat with stacktrace jump, AVD Emulator launcher, VectorDrawable preview & SVG converter, Gradle Version Catalog navigation & 1-click upgrades, Android R.*/@res navigation & inline color picker, binary APK Analyzer, APK install, and Scrcpy."
 authors = ["owliao <owliao@outlook.com>"]
 license = "MIT"

@@ -1101,9 +1101,20 @@ impl AndroidOToolkit {
         ctx: &Invocation,
         arg: Option<&str>,
     ) -> Result<String, Error> {
+        self.cmd_install_apk_with_verified_package(ctx, arg, None)
+    }
+
+    fn cmd_install_apk_with_verified_package(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+        verified_apk_package: Option<&str>,
+    ) -> Result<String, Error> {
         self.ensure_loaded(Some(ctx));
-        let apk_path = match extract_apk_from_invocation(ctx, arg) {
-            Some(path) => path,
+        // Only bind `verified_apk_package` when the APK came directly from the invocation (never
+        // when the user picks a different file via dialog, and never from the active project target).
+        let (apk_path, effective_verified_pkg) = match extract_apk_from_invocation(ctx, arg) {
+            Some(path) => (path, verified_apk_package),
             None => {
                 let dialog = FileDialog {
                     save: false,
@@ -1114,7 +1125,7 @@ impl AndroidOToolkit {
                     }],
                 };
                 match host::pick_file("Select Android APK to Install", &dialog)? {
-                    Some(picked) => picked,
+                    Some(picked) => (picked, None),
                     None => return Err(Error::Cancelled),
                 }
             }
@@ -1124,9 +1135,11 @@ impl AndroidOToolkit {
             .to_owned();
 
         let dev = self.resolve_active_device(Some(ctx))?;
-        let known_pkg = self.resolve_target_app().map(|t| t.application_id);
-        let res =
-            actions::install_apk_with_recovery(&dev.serial, &valid_apk, known_pkg.as_deref())?;
+        let res = actions::install_apk_with_recovery(
+            &dev.serial,
+            &valid_apk,
+            effective_verified_pkg,
+        )?;
 
         host::notify(NotificationLevel::Info, "Android OToolkit: Install APK", &res.message);
         self.last_status = res.message.clone();
@@ -3647,7 +3660,16 @@ impl Views for AndroidOToolkit {
                 && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
                 && val.get("type").and_then(|v| v.as_str()) == Some("installApk")
             {
-                let (ok, message) = match self.cmd_install_apk(ctx, None) {
+                let verified_pkg = val
+                    .get("packageName")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let (ok, message) = match self.cmd_install_apk_with_verified_package(
+                    ctx,
+                    None,
+                    verified_pkg,
+                ) {
                     Ok(msg) => (true, msg),
                     Err(err) => (false, err.to_string()),
                 };
@@ -5237,6 +5259,212 @@ mod tests {
         assert!(mock.process_runs().iter().any(|r| {
             r.args == ["-s", "3A121FDH300012", "install", "-r", "-t", "/work/demo/app-release.apk"]
         }));
+    }
+
+    #[test]
+    fn apk_install_conflict_uninstalls_conflicting_apk_package_not_open_project() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "storage", "process:adb"]);
+        mock.set_project_root(Some("/work/project"));
+        mock.add_file("settings.gradle.kts", r#"include(":app")"#);
+        mock.add_file(
+            "app/build.gradle.kts",
+            r#"
+            plugins { id("com.android.application") }
+            android {
+                namespace = "com.example.project"
+                defaultConfig { applicationId = "com.example.project" }
+            }
+            "#,
+        );
+        mock.select_paths(&["/work/external-tool.apk"]);
+        mock.answer_next_prompt(Some(&["uninstall_reinstall"]));
+
+        let uninstalled_external = Arc::new(AtomicBool::new(false));
+        let uninstalled_flag = Arc::clone(&uninstalled_external);
+        mock.on_process("adb", move |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\nemulator-5554 device model:Pixel_8\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            if args == ["-s", "emulator-5554", "uninstall", "com.external.tool"] {
+                uninstalled_flag.store(true, Ordering::SeqCst);
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "Success\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            if args.iter().any(|a| a == "install") {
+                if uninstalled_flag.load(Ordering::SeqCst) {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "Performing Streamed Install\nSuccess\n".into(),
+                        stderr: String::new(),
+                    });
+                }
+                return Ok(ProcessOutput {
+                    status: Some(1),
+                    stdout: "adb: failed to install /work/external-tool.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.external.tool signatures do not match newer version; ignoring!]\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "Success\n".into(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+        let msg = plugin
+            .run_command("apk.install", &inv, None)
+            .expect("apk.install should recover using conflicting package")
+            .expect("some");
+        assert!(msg.contains("com.external.tool"));
+
+        let runs = mock.process_runs();
+        let uninstalls: Vec<&Vec<String>> = runs
+            .iter()
+            .filter(|r| r.args.iter().any(|a| a == "uninstall"))
+            .map(|r| &r.args)
+            .collect();
+        assert_eq!(
+            uninstalls,
+            vec![&vec![
+                "-s".to_owned(),
+                "emulator-5554".to_owned(),
+                "uninstall".to_owned(),
+                "com.external.tool".to_owned(),
+            ]],
+            "must uninstall ONLY the conflicting package com.external.tool and never com.example.project"
+        );
+    }
+
+    #[test]
+    fn apk_install_conflict_without_package_identity_never_uninstalls_open_project() {
+        // 1. Bare INSTALL_FAILED_UPDATE_INCOMPATIBLE without package name + user cancels input.
+        {
+            let mock = MockHost::install().with_capabilities(&[
+                "project.read",
+                "storage",
+                "process:adb",
+            ]);
+            mock.set_project_root(Some("/work/project"));
+            mock.add_file("settings.gradle.kts", r#"include(":app")"#);
+            mock.add_file(
+                "app/build.gradle.kts",
+                r#"
+                plugins { id("com.android.application") }
+                android {
+                    namespace = "com.example.project"
+                    defaultConfig { applicationId = "com.example.project" }
+                }
+                "#,
+            );
+            mock.select_paths(&["/work/external-tool.apk"]);
+            mock.answer_next_prompt(Some(&["uninstall_reinstall"]));
+            mock.answer_next_prompt(None); // cancel package input
+
+            mock.on_process("adb", |args, _| {
+                if args == ["devices", "-l"] {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "List of devices attached\nemulator-5554 device model:Pixel_8\n"
+                            .into(),
+                        stderr: String::new(),
+                    });
+                }
+                Ok(ProcessOutput {
+                    status: Some(1),
+                    stdout: "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]\n".into(),
+                    stderr: String::new(),
+                })
+            });
+
+            let inv = mock.invocation();
+            let mut plugin = AndroidOToolkit::default();
+            plugin
+                .activate(&mock.context("owliao.android-otoolkit"))
+                .expect("activate");
+            let err = plugin
+                .run_command("apk.install", &inv, None)
+                .expect_err("cancelling package input should abort");
+            assert!(matches!(err, Error::Cancelled));
+            assert!(
+                !mock
+                    .process_runs()
+                    .iter()
+                    .any(|r| r.args.iter().any(|a| a == "uninstall")),
+                "must never uninstall any package when identity is unavailable and unconfirmed"
+            );
+        }
+
+        // 2. Cancel control on conflict performs zero uninstalls.
+        {
+            let mock = MockHost::install().with_capabilities(&[
+                "project.read",
+                "storage",
+                "process:adb",
+            ]);
+            mock.set_project_root(Some("/work/project"));
+            mock.add_file("settings.gradle.kts", r#"include(":app")"#);
+            mock.add_file(
+                "app/build.gradle.kts",
+                r#"
+                plugins { id("com.android.application") }
+                android {
+                    namespace = "com.example.project"
+                    defaultConfig { applicationId = "com.example.project" }
+                }
+                "#,
+            );
+            mock.select_paths(&["/work/external-tool.apk"]);
+            mock.answer_next_prompt(Some(&["cancel"]));
+
+            mock.on_process("adb", |args, _| {
+                if args == ["devices", "-l"] {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "List of devices attached\nemulator-5554 device model:Pixel_8\n"
+                            .into(),
+                        stderr: String::new(),
+                    });
+                }
+                Ok(ProcessOutput {
+                    status: Some(1),
+                    stdout: "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.external.tool signatures do not match]\n".into(),
+                    stderr: String::new(),
+                })
+            });
+
+            let inv = mock.invocation();
+            let mut plugin = AndroidOToolkit::default();
+            plugin
+                .activate(&mock.context("owliao.android-otoolkit"))
+                .expect("activate");
+            let err = plugin
+                .run_command("apk.install", &inv, None)
+                .expect_err("cancel should abort");
+            assert!(matches!(err, Error::Cancelled));
+            assert!(
+                !mock
+                    .process_runs()
+                    .iter()
+                    .any(|r| r.args.iter().any(|a| a == "uninstall")),
+                "cancel must never uninstall"
+            );
+        }
     }
 
     #[test]

@@ -4,7 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use openidea_plugin::{Error, PickItem, host};
 
 use crate::adb::{run_adb_for_device, run_adb_for_device_raw};
-use crate::error::{AdbErrorContext, OToolkitError, RecoveryAction, diagnose_adb_output, diagnose_host_error};
+use crate::error::{
+    AdbErrorContext, OToolkitError, RecoveryAction, diagnose_adb_output, diagnose_host_error,
+    extract_conflicting_package,
+};
 use crate::models::Device;
 use crate::validation::{
     shell_escape_posix, validate_activity_name, validate_apk_path, validate_deep_link,
@@ -47,12 +50,20 @@ pub struct InstallResult {
 /// Installs an `.apk` onto `serial` with `adb install -r -t` inside `host::begin_task` (60s budget).
 ///
 /// Automatically offers interactive recovery when encountering:
-/// - `INSTALL_FAILED_UPDATE_INCOMPATIBLE`: uninstall existing package and reinstall.
+/// - `INSTALL_FAILED_UPDATE_INCOMPATIBLE`: uninstall the verified conflicting package and reinstall.
 /// - `INSTALL_FAILED_VERSION_DOWNGRADE`: install with `-d` (allow downgrade) or uninstall & reinstall.
+///
+/// # Safety
+/// Callers MUST only supply `verified_apk_package` when the package identity is verified directly
+/// from the selected APK (e.g. its decoded `AndroidManifest.xml` or matching AGP
+/// `output-metadata.json`) — NEVER the active project's unrelated `applicationId`. When ADB's
+/// conflict output names a conflicting package, that identity takes precedence. If no verified
+/// package identity is available, destructive uninstall requires explicitly entering and confirming
+/// the exact package name and its data-deletion consequence.
 pub fn install_apk_with_recovery(
     serial: &str,
     apk_path: &str,
-    known_package: Option<&str>,
+    verified_apk_package: Option<&str>,
 ) -> Result<InstallResult, Error> {
     let valid_serial = validate_serial(serial).map_err(Error::from)?;
     let valid_apk = validate_apk_path(apk_path).map_err(Error::from)?;
@@ -77,35 +88,63 @@ pub fn install_apk_with_recovery(
         });
     }
 
+    let combined = format!("{}\n{}", out.stdout, out.stderr);
+    let verified_pkg = extract_conflicting_package(&combined).or_else(|| {
+        verified_apk_package
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|pkg| validate_package_name(pkg).ok().map(ToOwned::to_owned))
+    });
+
     let ctx = AdbErrorContext {
         serial: Some(valid_serial.to_owned()),
-        package: known_package.map(ToOwned::to_owned),
+        package: verified_pkg.clone(),
         apk_path: Some(valid_apk.to_owned()),
     };
     let diag = diagnose_adb_output("install", status, &out.stdout, &out.stderr, &ctx);
-    let combined = format!("{}\n{}", out.stdout, out.stderr);
 
     // 1. Signature mismatch recovery (INSTALL_FAILED_UPDATE_INCOMPATIBLE)
     if combined.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+        let (title, uninstall_item) = match verified_pkg.as_deref() {
+            Some(pkg) => (
+                format!("Signature Conflict for {pkg} (INSTALL_FAILED_UPDATE_INCOMPATIBLE)"),
+                PickItem::new(
+                    "uninstall_reinstall",
+                    &format!("Uninstall '{pkg}' (deletes app data) & reinstall"),
+                )
+                .description(&format!(
+                    "Runs `adb uninstall {pkg}` — permanently deletes its local app data — then retries installing {apk_name}"
+                )),
+            ),
+            None => (
+                "Signature Conflict (INSTALL_FAILED_UPDATE_INCOMPATIBLE)".to_owned(),
+                PickItem::new(
+                    "uninstall_reinstall",
+                    "Enter conflicting package to uninstall (deletes app data) & reinstall",
+                )
+                .description(
+                    "Conflicting package ID could not be verified automatically; you will enter and confirm the exact package before uninstalling (permanently deleting its app data)",
+                ),
+            ),
+        };
         let items = [
-            PickItem::new("uninstall_reinstall", "Uninstall existing app & reinstall")
-                .description("Removes the conflicting signed package, then retries adb install -r -t"),
-            PickItem::new("cancel", "Cancel").description("Abort installation"),
+            uninstall_item,
+            PickItem::new("cancel", "Cancel")
+                .description("Abort installation and keep existing app & data"),
         ];
-        let Some(choice) = host::pick(
-            "Signature Conflict (INSTALL_FAILED_UPDATE_INCOMPATIBLE)",
-            &items,
-        )?
-        else {
+        let Some(choice) = host::pick(&title, &items)? else {
             return Err(Error::Cancelled);
         };
         if choice != "uninstall_reinstall" {
             return Err(Error::Cancelled);
         }
 
-        let pkg = resolve_package_for_uninstall(known_package)?;
+        let pkg = match verified_pkg {
+            Some(pkg) => pkg,
+            None => obtain_and_confirm_package_for_uninstall(valid_serial, apk_name)?,
+        };
         task.report(55, Some(100), Some(&format!("Uninstalling {pkg}...")));
-        let _ = run_adb_for_device_raw(valid_serial, &["uninstall", &pkg]).map_err(Error::from)?;
+        uninstall_for_reinstall(valid_serial, &pkg, &ctx)?;
 
         task.report(80, Some(100), Some("Reinstalling APK..."));
         retry_install_or_err(valid_serial, &["install", "-r", "-t", valid_apk], &ctx)?;
@@ -118,18 +157,36 @@ pub fn install_apk_with_recovery(
 
     // 2. Version downgrade recovery (INSTALL_FAILED_VERSION_DOWNGRADE)
     if combined.contains("INSTALL_FAILED_VERSION_DOWNGRADE") {
+        let (title, uninstall_item) = match verified_pkg.as_deref() {
+            Some(pkg) => (
+                format!("Version Downgrade Conflict for {pkg} (INSTALL_FAILED_VERSION_DOWNGRADE)"),
+                PickItem::new(
+                    "uninstall_reinstall",
+                    &format!("Uninstall '{pkg}' (deletes app data) & reinstall"),
+                )
+                .description(&format!(
+                    "Runs `adb uninstall {pkg}` — permanently deletes its local app data — then retries installing {apk_name}"
+                )),
+            ),
+            None => (
+                "Version Downgrade Conflict (INSTALL_FAILED_VERSION_DOWNGRADE)".to_owned(),
+                PickItem::new(
+                    "uninstall_reinstall",
+                    "Enter conflicting package to uninstall (deletes app data) & reinstall",
+                )
+                .description(
+                    "Conflicting package ID could not be verified automatically; you will enter and confirm the exact package before uninstalling (permanently deleting its app data)",
+                ),
+            ),
+        };
         let items = [
             PickItem::new("downgrade", "Install with -d (allow version downgrade)")
                 .description("Retries adb install -r -t -d without clearing app data"),
-            PickItem::new("uninstall_reinstall", "Uninstall existing app & reinstall")
-                .description("Removes the newer package, then retries adb install -r -t"),
-            PickItem::new("cancel", "Cancel").description("Abort installation"),
+            uninstall_item,
+            PickItem::new("cancel", "Cancel")
+                .description("Abort installation and keep existing app & data"),
         ];
-        let Some(choice) = host::pick(
-            "Version Downgrade Conflict (INSTALL_FAILED_VERSION_DOWNGRADE)",
-            &items,
-        )?
-        else {
+        let Some(choice) = host::pick(&title, &items)? else {
             return Err(Error::Cancelled);
         };
 
@@ -144,10 +201,12 @@ pub fn install_apk_with_recovery(
                 });
             }
             "uninstall_reinstall" => {
-                let pkg = resolve_package_for_uninstall(known_package)?;
+                let pkg = match verified_pkg {
+                    Some(pkg) => pkg,
+                    None => obtain_and_confirm_package_for_uninstall(valid_serial, apk_name)?,
+                };
                 task.report(55, Some(100), Some(&format!("Uninstalling {pkg}...")));
-                let _ =
-                    run_adb_for_device_raw(valid_serial, &["uninstall", &pkg]).map_err(Error::from)?;
+                uninstall_for_reinstall(valid_serial, &pkg, &ctx)?;
                 task.report(80, Some(100), Some("Reinstalling APK..."));
                 retry_install_or_err(valid_serial, &["install", "-r", "-t", valid_apk], &ctx)?;
                 task.report(100, Some(100), Some("Reinstalled"));
@@ -163,20 +222,50 @@ pub fn install_apk_with_recovery(
     Err(diag.error.into())
 }
 
-fn resolve_package_for_uninstall(known_package: Option<&str>) -> Result<String, Error> {
-    if let Some(pkg) = known_package.map(str::trim).filter(|s| !s.is_empty()) {
-        return Ok(validate_package_name(pkg).map_err(Error::from)?.to_owned());
-    }
+fn obtain_and_confirm_package_for_uninstall(
+    serial: &str,
+    apk_name: &str,
+) -> Result<String, Error> {
     let Some(entered) = host::input(
-        "Package name to uninstall before reinstalling (e.g. com.example.app)",
+        "Exact conflicting package name to uninstall (WARNING: permanently deletes all app data, e.g. com.example.app)",
         None,
     )?
     else {
         return Err(Error::Cancelled);
     };
-    Ok(validate_package_name(entered.trim())
+    let pkg = validate_package_name(entered.trim())
         .map_err(Error::from)?
-        .to_owned())
+        .to_owned();
+    let confirmed = host::confirm(
+        &format!("Uninstall {pkg} & Delete App Data?"),
+        &format!(
+            "This will run `adb -s {serial} uninstall {pkg}`, permanently deleting {pkg} and all of its local app data on the device, then retry installing {apk_name}."
+        ),
+    )?;
+    if !confirmed {
+        return Err(Error::Cancelled);
+    }
+    Ok(pkg)
+}
+
+fn uninstall_for_reinstall(
+    serial: &str,
+    package: &str,
+    ctx: &AdbErrorContext,
+) -> Result<(), Error> {
+    let out = run_adb_for_device_raw(serial, &["uninstall", package]).map_err(Error::from)?;
+    let status = out.status.unwrap_or(-1);
+    let combined = format!("{}\n{}", out.stdout, out.stderr);
+    if status != 0 || combined.contains("Failure") {
+        let mut uninstall_ctx = ctx.clone();
+        uninstall_ctx.package = Some(package.to_owned());
+        let diag =
+            diagnose_adb_output("uninstall", status, &out.stdout, &out.stderr, &uninstall_ctx);
+        if !diag.non_fatal {
+            return Err(diag.error.into());
+        }
+    }
+    Ok(())
 }
 
 fn retry_install_or_err(
@@ -849,6 +938,117 @@ mod tests {
             )
             .expect("downgrade recovery should succeed");
             assert_eq!(res.recovered_via, Some("downgrade_flag"));
+        }
+
+        // 3. Unverified package conflict requires explicit input + confirmation before uninstall.
+        {
+            let mock = MockHost::install().with_capabilities(&["process:adb"]);
+            mock.answer_next_prompt(Some(&["uninstall_reinstall"]));
+            mock.answer_next_prompt(Some(&["com.external.tool"]));
+            mock.answer_next_prompt(None); // decline host::confirm
+            mock.on_process("adb", |_, _| {
+                Ok(ProcessOutput {
+                    status: Some(1),
+                    stdout: "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]".into(),
+                    stderr: String::new(),
+                })
+            });
+
+            let err = install_apk_with_recovery("3A121FDH300012", "/tmp/external-tool.apk", None)
+                .expect_err("declining data-deletion confirmation must cancel");
+            assert!(matches!(err, Error::Cancelled));
+            assert!(
+                !mock
+                    .process_runs()
+                    .iter()
+                    .any(|r| r.args.iter().any(|a| a == "uninstall")),
+                "declining confirmation must not execute adb uninstall"
+            );
+        }
+
+        // 4. Unverified package conflict succeeds after explicit input + yes confirmation.
+        {
+            let mock = MockHost::install().with_capabilities(&["process:adb"]);
+            mock.answer_next_prompt(Some(&["uninstall_reinstall"]));
+            mock.answer_next_prompt(Some(&["com.external.tool"]));
+            mock.answer_next_prompt(Some(&["yes"]));
+            let installs = Arc::new(AtomicUsize::new(0));
+            let installs_clone = Arc::clone(&installs);
+            mock.on_process("adb", move |args, _| {
+                if args.iter().any(|a| a == "uninstall") {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "Success\n".into(),
+                        stderr: String::new(),
+                    });
+                }
+                let n = installs_clone.fetch_add(1, AtomicOrdering::SeqCst);
+                if n == 0 {
+                    Ok(ProcessOutput {
+                        status: Some(1),
+                        stdout: "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]".into(),
+                        stderr: String::new(),
+                    })
+                } else {
+                    Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "Success\n".into(),
+                        stderr: String::new(),
+                    })
+                }
+            });
+
+            let res = install_apk_with_recovery("3A121FDH300012", "/tmp/external-tool.apk", None)
+                .expect("explicit input + confirm should uninstall and reinstall");
+            assert_eq!(res.recovered_via, Some("uninstall_and_reinstall"));
+            assert!(mock.process_runs().iter().any(|r| {
+                r.args == ["-s", "3A121FDH300012", "uninstall", "com.external.tool"]
+            }));
+        }
+
+        // 5. ADB conflict output package takes precedence over verified_apk_package.
+        {
+            let mock = MockHost::install().with_capabilities(&["process:adb"]);
+            mock.answer_next_prompt(Some(&["uninstall_reinstall"]));
+            let installs = Arc::new(AtomicUsize::new(0));
+            let installs_clone = Arc::clone(&installs);
+            mock.on_process("adb", move |args, _| {
+                if args.iter().any(|a| a == "uninstall") {
+                    return Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "Success\n".into(),
+                        stderr: String::new(),
+                    });
+                }
+                let n = installs_clone.fetch_add(1, AtomicOrdering::SeqCst);
+                if n == 0 {
+                    Ok(ProcessOutput {
+                        status: Some(1),
+                        stdout: "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.external.tool signatures do not match newer version; ignoring!]".into(),
+                        stderr: String::new(),
+                    })
+                } else {
+                    Ok(ProcessOutput {
+                        status: Some(0),
+                        stdout: "Success\n".into(),
+                        stderr: String::new(),
+                    })
+                }
+            });
+
+            let res = install_apk_with_recovery(
+                "3A121FDH300012",
+                "/tmp/external-tool.apk",
+                Some("com.stale.metadata"),
+            )
+            .expect("ADB conflict package should take precedence");
+            assert_eq!(res.recovered_via, Some("uninstall_and_reinstall"));
+            assert!(mock.process_runs().iter().any(|r| {
+                r.args == ["-s", "3A121FDH300012", "uninstall", "com.external.tool"]
+            }));
+            assert!(!mock.process_runs().iter().any(|r| {
+                r.args.iter().any(|a| a == "com.stale.metadata")
+            }));
         }
     }
 }
